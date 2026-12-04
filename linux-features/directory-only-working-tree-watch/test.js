@@ -382,6 +382,49 @@ test("the directory pruning policy retains the correlated Watchbound handoff", (
   }
 });
 
+test("signed 26.1123 resolves the Git route host within its rspack module", (t) => {
+  const localHost = 'class db{runsInsideWsl;processOwner;workspaceRoot=new c0(this);' +
+    'hostConfig={id:"local",display_name:"Local",kind:"local"};id="local";isLocal=!0;' +
+    CURRENT_WORKER_LOCAL_FILE_WATCH + "}";
+  const routePrefix = CURRENT_GIT_ROUTE_PREFIX
+    .replace("new t0._(", "new db(")
+    .replace("getWatchTargets:t4.z,", "getWatchTargets:p$,");
+  const worker = [
+    "(()=>{var n={",
+    CURRENT_PARCEL_EXTERNAL,
+    ',6688(e,t,r){"use strict";',
+    localHost,
+    CURRENT_PARCEL_HELPER,
+    "function currentDependencies(r,n){switch(r){",
+    routePrefix,
+    CURRENT_PARCEL_ROUTE,
+    CURRENT_GIT_ROUTE_SUFFIX,
+    "return{openIn:null}}}}}})();",
+  ].join("");
+  const candidate = currentBundlePair(t, { worker });
+  const first = patchWorker(candidate.extractedDir);
+  assert.equal(first.matched, 2, first.reason);
+  assert.equal(first.changed, 2);
+  const patched = readBundlePair(candidate).get("worker.js");
+  assert.ok(patched.includes(routePrefix + CURRENT_WATCHBOUND_ROUTE));
+  assert.doesNotThrow(() => new Function(patched));
+  assert.deepEqual(patchWorkerSource(patched), {
+    source: patched, matched: 1, changed: 0, reason: null,
+  });
+  assert.equal(patchWorker(candidate.extractedDir).changed, 0);
+
+  for (const invalidWorker of [
+    worker.replace("new db(", "new otherHost("),
+    worker.replace(localHost, `${localHost}},9830(e,t,r){"use strict";`),
+  ]) {
+    const invalid = currentBundlePair(t, { worker: invalidWorker });
+    const before = readBundlePair(invalid);
+    const { value } = captureWarns(() => patchWorker(invalid.extractedDir));
+    assert.equal(value.matched, 0);
+    assert.deepEqual(readBundlePair(invalid), before);
+  }
+});
+
 test("correlates minified aliases instead of pinning their spellings", () => {
   const parcelHelper =
     "async function parcelStart(root,settings){return new ParcelWatcher(" +

@@ -122,10 +122,10 @@ const LOCAL_FILE_WATCH_METHOD =
   new RegExp(`${LOCAL_FILE_WATCH_METHOD_PREFIX}${LOCAL_FILE_WATCH_CURRENT_BODY}`, "gu");
 // The current signed package builds both the main process (numbered
 // `early-bootstrap-<n>-<hash>.js` chunks) and the Git worker (`worker.js`) with
-// rspack. The main bundle declares the local host directly. The worker exposes
-// its local host as an anonymous class via a rspack module export.
+// rspack. The worker can declare the local host in the Git route's module or
+// import it as an anonymous class via a rspack module export.
 const CURRENT_LOCAL_HOST_CLASS = new RegExp(
-  `(?:class ${IDENTIFIER_PATTERN}|` +
+  `(?:class (?<hostClassName>${IDENTIFIER_PATTERN})|` +
     `(?<![\\w$])(?<hostModuleId>\\d+)\\(${IDENTIFIER_PATTERN},` +
     `(?<hostModuleExports>${IDENTIFIER_PATTERN}),(?<hostModuleRequire>${IDENTIFIER_PATTERN})\\)\\{` +
     '"use strict";var [^{};]{1,600};' +
@@ -167,13 +167,15 @@ const CURRENT_GIT_ROUTE_PREFIX_PATTERN =
   'case"git":\\{let ' +
   `(?<ignoreSource>${IDENTIFIER_PATTERN})=\\(0,${MEMBER_PATTERN}\\)\\(\\),` +
   `(?<localHost>${IDENTIFIER_PATTERN})=new ` +
-  `(?<hostImport>${IDENTIFIER_PATTERN})\\.(?<hostMember>${IDENTIFIER_PATTERN})` +
+  `(?:(?<hostImport>${IDENTIFIER_PATTERN})\\.(?<hostMember>${IDENTIFIER_PATTERN})|` +
+  `(?<directHost>${IDENTIFIER_PATTERN}))` +
   "\\(\\k<ignoreSource>,[\\s\\S]{0,600}?\\);" +
   // The current package exposes the ignore sources lazily and opts the repo
   // watcher into ignored-directory pruning; the Git ignore environment reader
   // is inlined by the current minifier.
   "return\\{git:\\{getWatchIgnoreSources:\\k<ignoreSource>\\?void 0:\\(\\)=>\\(\\{" +
-  `getEnvironment:async\\(\\)=>[\\s\\S]{1,2000}?,getWatchTargets:${MEMBER_PATTERN},` +
+  `getEnvironment:async\\(\\)=>[\\s\\S]{1,2000}?,` +
+  `getWatchTargets:${IDENTIFIER_PATTERN}(?:\\.${IDENTIFIER_PATTERN})?,` +
   'pruneIgnoredDirectories:"darwin"===process\\.platform\\?"observed":"all"\\}\\),' +
   `createExecutionHost:(?<executionConfig>${IDENTIFIER_PATTERN})=>\\{` +
   `if\\(\\k<executionConfig>\\.id===\\k<localHost>\\.id&&!\\(0,${MEMBER_PATTERN}\\)\\(\\k<executionConfig>\\)\\)` +
@@ -1591,17 +1593,22 @@ function currentLocalHostClassForMethod(source, classMatches, methodMatches) {
   return classClose >= 0 &&
     methodMatch.index > classOpen &&
     methodMatch.index < classClose
-    ? classMatch.groups
+    ? { ...classMatch.groups, classOpen }
     : null;
 }
 
 function routeUsesLocalHostClass(source, route, localHostClass) {
-  if (localHostClass?.hostModuleId == null ||
-      localHostClass.hostExport !== route.groups.hostMember) return false;
+  if (localHostClass == null) return false;
   const moduleHeader = patternMatches(source.slice(0, route.index), RSPACK_MODULE_HEADER).at(-1);
   if (moduleHeader == null) return false;
   const moduleOpen = moduleHeader.index + moduleHeader[0].indexOf("{");
   if (findMatchingBrace(source, moduleOpen) <= route.index) return false;
+  if (route.groups.directHost != null) {
+    return localHostClass.hostClassName === route.groups.directHost &&
+      localHostClass.classOpen > moduleOpen && localHostClass.classOpen < route.index;
+  }
+  if (localHostClass.hostModuleId == null ||
+      localHostClass.hostExport !== route.groups.hostMember) return false;
   const hostImport = new RegExp(
     `(?:var |,)${escapeRegExp(route.groups.hostImport)}=` +
       `${escapeRegExp(moduleHeader.groups.moduleRequire)}\\(${localHostClass.hostModuleId}\\)(?=[,;])`,

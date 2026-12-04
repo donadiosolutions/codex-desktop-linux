@@ -35,6 +35,18 @@ test("current automation host supports observable view and retains migration gua
   }
 });
 
+test("observable view preserves signed create-response instructions", () => {
+  const createText = "Created automation in the app. " +
+    "When scheduling updates to a specific Page or Dashboard, keep the attachment guidance.";
+  const input = source.replace("Created automation in the app.", createText);
+  const patched = applyObservableAutomationViewPatch(input);
+  const context = vm.createContext({ eo: { TF: class {} } });
+  const formatResult = vm.runInContext(patched + ";Lm", context);
+  assert.equal(formatResult({ mode: "create" }).contentItems[0].text, createText);
+  assert.equal(formatResult({ mode: "view" }).contentItems[0].text, "Read automation from the app.");
+  assert.equal(applyObservableAutomationViewPatch(patched), patched);
+});
+
 test("current signed observable view patch stays idempotent and parses", {
   skip: !process.env.CODEX_SIGNED_EXTRACTED_APP,
 }, () => {

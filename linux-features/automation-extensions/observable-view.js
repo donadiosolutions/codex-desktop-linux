@@ -5,8 +5,12 @@ const { findMatchingBrace } = require("../../scripts/patches/lib/minified-js.js"
 const IDENT = "[A-Za-z_$][\\w$]*";
 const OBSERVABLE_AUTOMATION_VIEW_MARKER = "codexLinuxObservableAutomationView";
 
-const CURRENT_OUTPUT_HELPER = new RegExp(
-  `function (${IDENT})\\((${IDENT})\\)\\{return\\{contentItems:\\[\\{type:"inputText",text:null==(${IDENT})\\?"Rendered automation card in the app\\.":`, "gu",
+const AUTOMATION_OUTPUT_HELPER = new RegExp(
+  String.raw`function (${IDENT})\((${IDENT})\)\{return\{contentItems:\[\{type:"inputText",text:null==\2\?"Rendered automation card in the app\.":` +
+  String.raw`(?<view>\2\.mode==="view"\?\2\.viewStatus==="not_found"\?"Automation does not exist in the app\.":"Read automation from the app\.":)?` +
+  String.raw`(?<create>"create"===\2\.mode\?"Created automation in the app\.(?:[^"\\\r\n]|\\.)*"):"update"===\2\.mode\?"Updated automation in the app\.":` +
+  String.raw`"not_found"!==\2\.deleteStatus\?"Deleted automation in the app\.":"Automation already does not exist in the app\."\},` +
+  String.raw`\.\.\.null==\2\?\[\]:\[\{type:"inputText",text:JSON\.stringify\(\2\)\}\]\],success:!0\}\}`, "gu",
 );
 const CURRENT_DELETE_HANDLER = new RegExp(
   `if\\("delete"===(${IDENT})\\.mode\\)\\{let (${IDENT})=\\1\\.id\\?\\?"";try\\{let\\{item:(${IDENT}),status:(${IDENT}),success:(${IDENT})\\}=await (${IDENT})\\.delete\\(\\{id:\\2\\}\\);`, "gu",
@@ -17,13 +21,6 @@ const CURRENT_PRIVATE_STORE_DELETE_METHOD = new RegExp(
   `let\\{item:(${IDENT}),status:(${IDENT})\\}=this\\.habitatAutomationsService\\?await this\\.habitatAutomationsService\\.delete\\(\\3\\):` +
   `\\{item:(?:(?<legacyRead>\\(0,(?<legacyStore>${IDENT})\\.${IDENT}\\)\\(\\3\\)),status:\\(0,\\k<legacyStore>\\.${IDENT}\\)\\(\\3\\)|` +
   `(?<asyncRead>await (?<storage>${IDENT}\\.${IDENT}\\.automations)\\.getAutomation\\(\\3\\)),status:await \\k<storage>\\.deleteAutomation\\(\\3\\))\\},`, "gu",
-);
-const PATCHED_OUTPUT_HELPER = new RegExp(
-  "function (" + IDENT + ")\\((" + IDENT + ")\\)\\{return\\{contentItems:" +
-    "\\[\\{type:`inputText`,text:(" + IDENT + ")==null\\?`Rendered automation card in the app\\.`:" +
-    "\\3\\.mode===`view`\\?\\3\\.viewStatus===`not_found`\\?" +
-    "`Automation does not exist in the app\\.`:`Read automation from the app\\.`:",
-  "gu",
 );
 const STORE_VIEW_METHOD = new RegExp(
   `async view\\(\\{id:(${IDENT})\\}\\)\\{return\\{item:((?:await ${IDENT}\\.${IDENT}\\.automations\\.getAutomation|${IDENT}\\.${IDENT})\\(\\1\\))\\}\\}`,
@@ -126,27 +123,6 @@ function occursExactlyOnce(source, value) {
   return source.indexOf(value) !== -1 && source.indexOf(value) === source.lastIndexOf(value);
 }
 
-function automationOutputNeedle(outputValue) {
-  return `${outputValue}==null?\`Rendered automation card in the app.\`:` +
-    `${outputValue}.mode===\`create\`?\`Created automation in the app.\`:` +
-    `${outputValue}.mode===\`update\`?\`Updated automation in the app.\`:` +
-    `${outputValue}.deleteStatus===\`not_found\`?\`Automation already does not exist in the app.\`:` +
-    "`Deleted automation in the app.`";
-}
-
-function observableAutomationOutput(outputValue) {
-  const original = automationOutputNeedle(outputValue);
-  return `${outputValue}==null?\`Rendered automation card in the app.\`:` +
-    `${outputValue}.mode===\`view\`?${outputValue}.viewStatus===\`not_found\`?` +
-    "`Automation does not exist in the app.`:`Read automation from the app.`:" +
-    original.slice(original.indexOf(`${outputValue}.mode===\`create\``));
-}
-
-function automationOutputFunction(outputFunction, outputValue, outputText) {
-  return `function ${outputFunction}(${outputValue}){return{contentItems:[{type:\`inputText\`,text:${outputText}},` +
-    `...${outputValue}==null?[]:[{type:\`inputText\`,text:JSON.stringify(${outputValue})}]],success:!0}}`;
-}
-
 function observableViewBranch(argumentValue, host, outputFunction) {
   return `if(${argumentValue}.mode===\`view\`){let codexLinuxAutomationViewId=${argumentValue}.id??\`\`;try{` +
     `let{item:codexLinuxAutomationViewItem}=await ${host}.view({id:codexLinuxAutomationViewId}),` +
@@ -165,15 +141,8 @@ function observableViewMethod(storeId, readExpression) {
   return `async view({id:${storeId}}){return{item:${readExpression}}}`;
 }
 
-function currentAutomationOutputNeedle(e) {
-  return `null==${e}?"Rendered automation card in the app.":"create"===${e}.mode?"Created automation in the app.":"update"===${e}.mode?"Updated automation in the app.":"not_found"!==${e}.deleteStatus?"Deleted automation in the app.":"Automation already does not exist in the app."`;
-}
-function currentAutomationOutputFunction(name, e, text) {
-  return `function ${name}(${e}){return{contentItems:[{type:"inputText",text:${text}},...null==${e}?[]:[{type:"inputText",text:JSON.stringify(${e})}]],success:!0}}`;
-}
-
 function currentAutomationViewContract(source) {
-  const outputMatches = [...source.matchAll(new RegExp(CURRENT_OUTPUT_HELPER.source, "gu"))];
+  const outputMatches = [...source.matchAll(AUTOMATION_OUTPUT_HELPER)];
   const handlerMatches = [...source.matchAll(new RegExp(CURRENT_DELETE_HANDLER.source, "gu"))];
   const storeMatches = [...source.matchAll(new RegExp(CURRENT_PRIVATE_STORE_DELETE_METHOD.source, "gu"))];
   if (outputMatches.length !== 1 || handlerMatches.length !== 1 || storeMatches.length === 0) {
@@ -181,12 +150,7 @@ function currentAutomationViewContract(source) {
   }
 
   const output = outputMatches[0];
-  if (output[2] !== output[3]) return null;
-  const outputText = currentAutomationOutputNeedle(output[2]);
-  const outputSource = currentAutomationOutputFunction(output[1], output[2], outputText);
-  if (!occursExactlyOnce(source, outputSource)) {
-    return null;
-  }
+  if (output.groups.view != null) return null;
   const handlerMatch = handlerMatches[0];
   const handler = enclosingHandler(source, handlerMatch.index);
   if (handler == null || handler.host !== handlerMatch[6]) return null;
@@ -194,16 +158,16 @@ function currentAutomationViewContract(source) {
   const linkedStore = linkedStoreContract(source, storeMatches, handler.name);
   if (linkedStore == null) return null;
 
-  return { output, handler: handlerMatch, linkedStore, outputSource };
+  return { output, handler: handlerMatch, linkedStore };
 }
 
 function patchedAutomationViewContract(source) {
   if (source.split(OBSERVABLE_AUTOMATION_VIEW_MARKER).length !== 2) return null;
-  const outputMatches = [...source.matchAll(new RegExp(PATCHED_OUTPUT_HELPER.source, "gu"))];
+  const outputMatches = [...source.matchAll(AUTOMATION_OUTPUT_HELPER)];
   const storeMatches = [...source.matchAll(new RegExp(STORE_VIEW_METHOD.source, "gu"))];
   if (outputMatches.length !== 1 || storeMatches.length === 0) return null;
   const output = outputMatches[0];
-  if (output[2] !== output[3]) return null;
+  if (output.groups.view == null) return null;
 
   const markerIndex = source.indexOf(OBSERVABLE_AUTOMATION_VIEW_MARKER);
   const handler = enclosingHandler(source, markerIndex);
@@ -214,12 +178,6 @@ function patchedAutomationViewContract(source) {
     "u",
   ).exec(handler.source);
   if (viewBranch == null || viewBranch[2] !== handler.host) return null;
-  const expectedOutput = automationOutputFunction(
-    output[1],
-    output[2],
-    observableAutomationOutput(output[2]),
-  );
-  if (!occursExactlyOnce(source, expectedOutput)) return null;
   const expectedBranch = observableViewBranch(viewBranch[1], viewBranch[2], output[1]);
   if (!occursExactlyOnce(handler.source, expectedBranch)) return null;
   const linkedStore = linkedStoreContract(source, storeMatches, handler.name);
@@ -280,11 +238,11 @@ function applyObservableAutomationViewPatch(source) {
 
   const outputFunction = contract.output[1];
   const outputValue = contract.output[2];
-  const outputNeedle = contract.outputSource;
-  if (!occursExactlyOnce(source, outputNeedle)) {
-    throw new Error("Automation result text contract is not unique");
-  }
-  const outputReplacement = automationOutputFunction(outputFunction, outputValue, observableAutomationOutput(outputValue));
+  const outputNeedle = contract.output[0];
+  const viewText = `${outputValue}.mode==="view"?${outputValue}.viewStatus==="not_found"?` +
+    '"Automation does not exist in the app.":"Read automation from the app.":';
+  // Keep the upstream create response and its Page and Dashboard instructions.
+  const outputReplacement = outputNeedle.replace(contract.output.groups.create, (create) => viewText + create);
 
   const argumentValue = contract.handler[1];
   const host = contract.handler[6];
@@ -296,7 +254,7 @@ function applyObservableAutomationViewPatch(source) {
   const viewMethod = observableViewMethod(store[3], readExpression);
 
   let patched = source
-    .replace(outputNeedle, outputReplacement)
+    .replace(outputNeedle, () => outputReplacement)
     .replace(contract.handler[0], viewBranch + contract.handler[0])
     .replace(contract.linkedStore.store[0], viewMethod + contract.linkedStore.store[0]);
   {
