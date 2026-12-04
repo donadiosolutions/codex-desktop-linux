@@ -9,6 +9,7 @@
     "deferred-update-build",
     "example-feature",
     "daybreak-model-visibility",
+    "fork-sidebar-fallback",
     "open-target-discovery",
     "realtime-voice-sidebar",
     "ssh-command-wrapper",

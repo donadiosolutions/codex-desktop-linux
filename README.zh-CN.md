@@ -84,6 +84,14 @@ make bootstrap-native
 make install-native
 ```
 
+重复构建会复用 `${XDG_CACHE_HOME:-$HOME/.cache}/codex-desktop/upstream-packages/`
+中的已验证包体。每次构建仍重新下载并验证当前 stable 签名索引，再按索引校验
+缓存包；上游发布新版本时才下载新包。下载进度、速度及缓存命中信息输出到 stderr，
+交互终端原地刷新一行；重定向日志每 10 秒更新一次，另有开始和完成提示。
+连接连续 5 分钟无活动会报错。只有下载完整且校验通过的包才进入缓存。
+缓存写入成功后会清理旧包；缓存更新失败时，安装仍使用已验证的包继续。
+可设置 `CODEX_UPSTREAM_CACHE_DIR` 指定其他专用缓存目录。
+
 若要使用图形化引导安装器，请运行仓库中的独立入口：
 
 ```bash
@@ -250,6 +258,7 @@ Nix 用户应从 profile、Home Manager 配置或 NixOS module 中删除该包�
 | `agent-workspace` | 隐藏桌面环境中的 agent-workspace 设置和 bridge | [文档](linux-features/agent-workspace/README.md) |
 | `api-key-model-visibility` | 显示 API-key compatible provider 返回的模型 | [文档](linux-features/api-key-model-visibility/README.md) |
 | `api-key-service-tier` | API-key compatible provider 的 Fast/service-tier UI | [文档](linux-features/api-key-service-tier/README.md) |
+| `app-server-main-process` | 从主进程启动本地 app-server，使 Full access 可使用已授权的 sudo | [文档](linux-features/app-server-main-process/README.md) |
 | `appshots` | 从 composer 捕获并裁剪当前 Linux 窗口 | [文档](linux-features/appshots/README.md) |
 | `authored-message-visibility` | 工具活动折叠后，仍显示助手和用户消息 | [文档](linux-features/authored-message-visibility/README.md) |
 | `authenticated-proxy` | 带用户名和密码的 HTTP proxy | [文档](linux-features/authenticated-proxy/README.md) |
@@ -269,7 +278,6 @@ Nix 用户应从 profile、Home Manager 配置或 NixOS module 中删除该包�
 | `directory-only-working-tree-watch` | 有界 Watchbound 工作树监听 | [文档](linux-features/directory-only-working-tree-watch/README.md) |
 | `filesystem-root-follow-ups` | 允许工作目录为 `/` 的现有本地任务继续发送消息 | [文档](linux-features/filesystem-root-follow-ups/README.md) |
 | `flatpak-chrome-native-messaging` | 将官方 Chrome 扩展连接到 Flatpak Google Chrome | [文档](linux-features/flatpak-chrome-native-messaging/README.md) |
-| `fork-sidebar-fallback` | 可选侧边栏功能开关客户端未就绪时，允许 fork 会话 | [文档](linux-features/fork-sidebar-fallback/README.md) |
 | `frameless-titlebar` | 隐藏官方 Linux overlay 按钮，改由 compositor 管理窗口装饰 | [文档](linux-features/frameless-titlebar/README.md) |
 | `global-dictation` | X11 / XDG portal 全局听写快捷键 | [文档](linux-features/global-dictation/README.md) |
 | `wayland-global-shortcuts` | 为弹出聊天、Mini/Pet 等全局快捷键提供原生 Wayland 支持；可独立于听写启用 | [文档](linux-features/wayland-global-shortcuts/README.md) |

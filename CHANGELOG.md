@@ -5,10 +5,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+- Sync the embedded Computer Use backend to v0.7.67. On GNOME Wayland, `type_text` now preserves newlines and types CRLF as a single Return.
+
 ### Fixed
 
-- Synchronize the embedded Computer Use backend to standalone v0.7.65. The
-  crate is 0.7.65. Screenshots come from `grim` ahead of the DBus routes on a
+- `ui-tweaks` selected-text More details no longer breaks ChatGPT sends on
+  26.1123.91003: its trace helper is declared in the dispatch module that calls
+  it, not in the separate exported sender module, where every traced dispatch
+  threw a `ReferenceError`. The Quick Chat contract now accepts only the
+  current upstream shapes.
+- `community-features-in-gui-settings` native package hooks read the packaged
+  catalog from `resources/webview.asar`, where the official package now ships
+  the renderer, instead of `resources/app.asar`.
+- Synchronize the embedded Computer Use backend through standalone v0.7.66.
+  MCP initialization reports 0.7.66. Screenshots come from `grim` ahead of the DBus routes on a
   Wayland session whose compositor implements wlr-screencopy (Sway, Hyprland,
   niri, river, labwc) when grim is installed;
   `CODEX_COMPUTER_USE_SCREENSHOT_BACKEND=grim` (standalone alias
