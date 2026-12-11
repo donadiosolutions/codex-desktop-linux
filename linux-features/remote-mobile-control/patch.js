@@ -3,6 +3,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { findMainProcessChunks, listWebviewScriptAssets } = require("../../scripts/patches/lib/assets.js");
+const { REMOTE_CONNECTIONS_LOADER_ASSET_NEEDLES, patchRemoteConnectionsLoader } = require("../../scripts/patches/lib/remote-connections-loader.js");
 const { findMatchingBrace } = require("../../scripts/patches/lib/minified-js.js");
 
 const { applyCurrentRevokeSetupReset, matchesCurrentRevokeSetupReset } = require("./current-settings.js");
@@ -13,22 +14,31 @@ const DEVICE_KEY_IDENT = "[A-Za-z_$][\\w$]*";
 const DEVICE_KEY_ADDON_MARKER = "codexLinuxRemoteControlDeviceKeyAddon";
 
 // The upstream base provider routes every public method through getAddon();
-// its subclass serializes and validates signing payloads itself before
-// signBytes() hands the bytes to the addon. Linux keeps both classes and only
+// its subclass, declared separately, serializes and validates signing payloads
+// itself before signBytes() hands the bytes to the addon. Linux keeps both
+// classes (the base also backs the Mac-only installation ID store) and only
 // replaces the native addon of the subclass instance.
-function deviceKeyProviderPattern(flags = "u") {
+function deviceKeyBasePattern(flags = "u") {
   return new RegExp(
     `class (?<baseClass>${DEVICE_KEY_IDENT})\\{resourcesPath;addon=null;` +
       `constructor\\((?<constructorArg>${DEVICE_KEY_IDENT})\\)\\{this\\.resourcesPath=\\k<constructorArg>\\}` +
       `createDeviceKey\\((?<createArg>${DEVICE_KEY_IDENT})\\)\\{return this\\.getAddon\\(\\)\\.createDeviceKey\\(\\k<createArg>\\?\\?"hardware_only"\\)\\}` +
       `deleteDeviceKey\\((?<deleteArg>${DEVICE_KEY_IDENT})\\)\\{return this\\.getAddon\\(\\)\\.deleteDeviceKey\\(\\k<deleteArg>\\)\\}` +
       `getDeviceKeyPublic\\((?<publicArg>${DEVICE_KEY_IDENT})\\)\\{return this\\.getAddon\\(\\)\\.getDeviceKeyPublic\\(\\k<publicArg>\\)\\}` +
+      `getOrCreateMacInstallationId\\((?<installArg>${DEVICE_KEY_IDENT}),(?<fallbackArg>${DEVICE_KEY_IDENT})\\)\\{` +
+      `let (?<installFn>${DEVICE_KEY_IDENT})=this\\.getAddon\\(\\)\\.getOrCreateMacInstallationId;` +
+      `if\\(null==\\k<installFn>\\)throw Error\\("Mac installation ID storage is unavailable"\\);` +
+      `return \\k<installFn>\\(\\k<installArg>,\\k<fallbackArg>\\)\\}` +
       `signBytes\\((?<bytesKeyArg>${DEVICE_KEY_IDENT}),(?<bytesArg>${DEVICE_KEY_IDENT})\\)\\{return this\\.getAddon\\(\\)\\.signDeviceKey\\(\\k<bytesKeyArg>,\\k<bytesArg>\\)\\}` +
-      `getAddon\\(\\)\\{if\\(null==this\\.resourcesPath\\)throw Error` +
-      `\\("Device keys require resourcesPath"\\);return null==this\\.addon&&\\(this\\.addon=` +
-      `${DEVICE_KEY_IDENT}\\.parse\\(${DEVICE_KEY_IDENT}\\([^;]{0,300}?"remote-control-device-key\\.node"\\)\\)\\)\\),this\\.addon\\}\\}` +
-      `(?:let ${DEVICE_KEY_IDENT}=/[^/\\n]{1,120}/u;)?` +
-      `class (?<providerClass>${DEVICE_KEY_IDENT}) extends \\k<baseClass>\\{` +
+      `getAddon\\(\\)\\{return null==this\\.addon&&\\(this\\.addon=${DEVICE_KEY_IDENT}\\.parse\\(` +
+      `(?<loader>${DEVICE_KEY_IDENT})\\(this\\.resourcesPath\\)\\)\\),this\\.addon\\}\\}`,
+    flags,
+  );
+}
+
+function deviceKeyProviderPattern(baseClass, flags = "u") {
+  return new RegExp(
+    `class (?<providerClass>${DEVICE_KEY_IDENT}) extends ${escapeRegExp(baseClass)}\\{` +
       `async signDeviceKey\\((?<keyArg>${DEVICE_KEY_IDENT}),(?<payloadArg>${DEVICE_KEY_IDENT})\\)\\{` +
       `(?:(?!getAddon|class )[\\s\\S]){0,4000}?"codex-device-key-sign-payload/v1"(?:(?!getAddon|class )[\\s\\S]){0,4000}?` +
       `return\\{\\.\\.\\.await this\\.signBytes\\(\\k<keyArg>,(?<serializedPayloadVar>${DEVICE_KEY_IDENT})\\),` +
@@ -36,37 +46,14 @@ function deviceKeyProviderPattern(flags = "u") {
     flags,
   );
 }
+
+function isStatementStart(source, index) {
+  return /[;}]$/u.test(source.slice(Math.max(0, index - 1), index));
+}
+
 const REMOTE_CONTROL_OUTBOUND_TAB_GATE_MARKER = "codexLinuxRemoteControlOutboundTabGate";
 const REMOTE_CONNECTIONS_REFRESH_MARKER = "codexLinuxRemoteConnectionsRefreshNow";
-const REMOTE_CONTROL_LOAD_GATE_MARKER = "codexLinuxRemoteControlLoadGateEnabled";
 const REMOTE_CONTROL_FEATURE_SYNC_MARKER = "codexLinuxRemoteControlFeatureSyncEnabled";
-// The remote-control environment loader asks a Statsig gate hook, reached
-// through a module import binding: `function p(){return(0,o.Zj)("1042620455")}`.
-const REMOTE_CONTROL_LOAD_GATE_NEEDLE =
-  /(?<prefix>(?:[A-Za-z_$][\w$]*:)?function)(?: (?<functionName>[A-Za-z_$][\w$]*))?\(\)\{return\(0,(?<gateHook>[A-Za-z_$][\w$]*\.[A-Za-z_$][\w$]*)\)\("1042620455"\)\}/gu;
-const REMOTE_CONTROL_LOAD_GATE_PATCHED =
-  /(?<prefix>(?:[A-Za-z_$][\w$]*:)?function)(?: (?<functionName>[A-Za-z_$][\w$]*))?\(\)\{return codexLinuxRemoteControlLoadGateEnabled\(\)\|\|\(0,(?<gateHook>[A-Za-z_$][\w$]*\.[A-Za-z_$][\w$]*)\)\("1042620455"\)\}function codexLinuxRemoteControlLoadGateEnabled\(\)\{/gu;
-const REMOTE_CONTROL_LOAD_GATE_PATCHED_INLINE =
-  /(?<prefix>[A-Za-z_$][\w$]*:function)\(\)\{return codexLinuxRemoteControlLoadGateEnabled\(\)\|\|\(0,(?<gateHook>[A-Za-z_$][\w$]*\.[A-Za-z_$][\w$]*)\)\("1042620455"\);function codexLinuxRemoteControlLoadGateEnabled\(\)\{/gu;
-const REMOTE_CONTROL_LOAD_GATE_PATCHED_NAMED =
-  /function [A-Za-z_$][\w$]*\(\)\{function codexLinuxRemoteControlLoadGateEnabled\(\)\{return"undefined"!=typeof navigator&&navigator\.userAgent\.includes\("Linux"\)\}return codexLinuxRemoteControlLoadGateEnabled\(\)\|\|\(0,[A-Za-z_$][\w$]*\.[A-Za-z_$][\w$]*\)\("1042620455"\)\}/gu;
-const REMOTE_CONTROL_LOAD_GATE_LINUX =
-  '"undefined"!=typeof navigator&&navigator.userAgent.includes("Linux")';
-
-function aliasedRemoteControlLoadGate(source, patched = false) {
-  const gate = patched
-    ? escapeRegExp(`/*${REMOTE_CONTROL_LOAD_GATE_MARKER}*/${REMOTE_CONTROL_LOAD_GATE_LINUX}||`)
-    : "";
-  const pattern = new RegExp(
-    `\\b(?<id>${DEVICE_KEY_IDENT})="1042620455"[,;][\\s\\S]{0,1200}?` +
-    `(?<hook>,${DEVICE_KEY_IDENT}:function\\(\\)\\{return${gate}\\(0,${DEVICE_KEY_IDENT}\\.${DEVICE_KEY_IDENT}\\)\\(\\k<id>\\)\\})`,
-    "gu",
-  );
-  const matches = [...source.matchAll(pattern)];
-  if (matches.length !== 1) return null;
-  const [match] = matches;
-  return { hook: match.groups.hook, index: match.index + match[0].lastIndexOf(match.groups.hook) };
-}
 const REMOTE_MOBILE_REASONING_SUMMARY_MARKER = "codexLinuxRemoteMobileReasoningSummaryNone";
 const REMOTE_MOBILE_CONVERSATION_HYDRATION_MARKER =
   "codexLinuxRemoteMobileConversationHydration";
@@ -203,8 +190,19 @@ function linuxDeviceKeyProviderSource({ childProcessVar, cryptoVar, fsVar, pathV
 }
 
 function deviceKeyPatchState(source) {
-  const providerMatches = [...source.matchAll(deviceKeyProviderPattern("gu"))];
-  if (providerMatches.length !== 1) {
+  const baseMatches = [...source.matchAll(deviceKeyBasePattern("gu"))];
+  if (baseMatches.length !== 1) {
+    return { kind: baseMatches.length > 1 ? "ambiguous" : "partial" };
+  }
+  const loader = escapeRegExp(baseMatches[0].groups.loader);
+  const loadNative = new RegExp(
+    String.raw`function ${loader}\((?<root>${DEVICE_KEY_IDENT})\)\{if\(null==\k<root>\)throw Error\("Device keys require resourcesPath"\);return ${DEVICE_KEY_IDENT}\(\(0,${DEVICE_KEY_IDENT}\.join\)\(\k<root>,"native","remote-control-device-key\.node"\)\)\}`,
+    "gu",
+  );
+  const loaders = [...source.matchAll(loadNative)];
+  if (loaders.length !== 1 || loaders[0].index >= baseMatches[0].index) return { kind: "partial" };
+  const providerMatches = [...source.matchAll(deviceKeyProviderPattern(baseMatches[0].groups.baseClass, "gu"))];
+  if (providerMatches.length !== 1 || providerMatches[0].index < baseMatches[0].index) {
     return { kind: providerMatches.length > 1 ? "ambiguous" : "partial" };
   }
   const providerMatch = providerMatches[0];
@@ -228,12 +226,13 @@ function deviceKeyPatchState(source) {
   );
   const currentConstructions = [...source.matchAll(currentConstructionPattern)];
   const patchedConstructions = [...source.matchAll(patchedConstructionPattern)];
-  const providerStart = providerMatch.index;
+  // The Linux client is injected right before the base class.
+  const providerStart = baseMatches[0].index;
 
   if (currentConstructions.length === 1 && patchedConstructions.length === 0 &&
       providerSourceCount === 0 && !source.includes(DEVICE_KEY_CLIENT_MARKER) &&
       !source.includes(DEVICE_KEY_ADDON_MARKER) &&
-      /[;}]$/u.test(source.slice(Math.max(0, providerStart - 1), providerStart))) {
+      isStatementStart(source, providerStart) && isStatementStart(source, providerMatch.index)) {
     return {
       kind: "current",
       providerStart,
@@ -600,69 +599,11 @@ function validateLinuxRemoteControlAutoConnectContract(extractedDir) {
   return { matched: true, changed: false };
 }
 
-function matchesLinuxRemoteControlLoadGateContract(source) {
-  if (aliasedRemoteControlLoadGate(source) != null || aliasedRemoteControlLoadGate(source, true) != null) {
-    return source.split(REMOTE_CONTROL_LOAD_GATE_MARKER).length <= 2;
-  }
-  const directGates = [...source.matchAll(REMOTE_CONTROL_LOAD_GATE_NEEDLE)].length +
-    [...source.matchAll(REMOTE_CONTROL_LOAD_GATE_PATCHED)].length +
-    [...source.matchAll(REMOTE_CONTROL_LOAD_GATE_PATCHED_INLINE)].length +
-    [...source.matchAll(REMOTE_CONTROL_LOAD_GATE_PATCHED_NAMED)].length;
-  return directGates === 1 || (directGates === 0 && remoteControlConfigFallback(source) !== null);
-}
-
-const REMOTE_CONTROL_CONFIG_FALLBACK =
-  /function ([A-Za-z_$][\w$]*)\(([A-Za-z_$][\w$]*),([A-Za-z_$][\w$]*)\)\{if\(!0===\2\?\.\["features\.remote_connections"\]\)return!0;let ([A-Za-z_$][\w$]*)=\2\?\.features;return null==\4\|\|"object"!=typeof \4\|\|Array\.isArray\(\4\)\?\3:Object\.getOwnPropertyDescriptor\(\4,"remote_connections"\)\?\.value===!0\|\|\3\}/gu;
-
-const REMOTE_CONTROL_CONFIG_LINUX_PREFIX =
-  `{if(${REMOTE_CONTROL_LOAD_GATE_LINUX})return!0;/*${REMOTE_CONTROL_LOAD_GATE_MARKER}*/`;
-
-function remoteControlConfigFallback(source) {
-  const markers = countText(source, REMOTE_CONTROL_LOAD_GATE_MARKER);
-  if (markers > 1) return null;
-  const pristine = markers === 1 ? source.replace(REMOTE_CONTROL_CONFIG_LINUX_PREFIX, "{") : source;
-  if (markers === 1 && pristine === source) return null;
-  const matches = [...pristine.matchAll(REMOTE_CONTROL_CONFIG_FALLBACK)];
-  if (matches.length !== 1) return null;
-  const [match] = matches;
-  const patched = pristine.slice(0, match.index) +
-    match[0].replace("{if(", `${REMOTE_CONTROL_CONFIG_LINUX_PREFIX}if(`) +
-    pristine.slice(match.index + match[0].length);
-  return markers === 0 || patched === source ? patched : null;
-}
-
 function applyLinuxRemoteControlLoadGatePatch(source) {
-  const pristine = [...source.matchAll(REMOTE_CONTROL_LOAD_GATE_NEEDLE)];
-  const patched = [
-    ...source.matchAll(REMOTE_CONTROL_LOAD_GATE_PATCHED),
-    ...source.matchAll(REMOTE_CONTROL_LOAD_GATE_PATCHED_INLINE),
-    ...source.matchAll(REMOTE_CONTROL_LOAD_GATE_PATCHED_NAMED),
-  ];
-  const markers = source.split(REMOTE_CONTROL_LOAD_GATE_MARKER).length - 1;
-  if (pristine.length === 0 && patched.length === 0) {
-    if (markers === 1 && aliasedRemoteControlLoadGate(source, true) != null) return source;
-    const current = markers === 0 ? aliasedRemoteControlLoadGate(source) : null;
-    if (current != null) {
-      const { hook, index } = current;
-      const replacement = hook.replace("return", `return/*${REMOTE_CONTROL_LOAD_GATE_MARKER}*/${REMOTE_CONTROL_LOAD_GATE_LINUX}||`);
-      return source.slice(0, index) + replacement + source.slice(index + hook.length);
-    }
-    const configFallback = remoteControlConfigFallback(source);
-    if (configFallback !== null) return configFallback;
-  }
-  if (pristine.length === 0 && patched.length === 1 && markers === 2) return source;
-  if (pristine.length !== 1 || patched.length !== 0 || markers !== 0) {
-    console.warn("WARN: Could not find unique remote-control loader rollout gate - skipping Linux remote-control load gate patch");
-    return source;
-  }
-  const [match] = pristine;
-  const { prefix, functionName, gateHook } = match.groups;
-  const declaration = `${prefix}${functionName == null ? "" : ` ${functionName}`}`;
-  const helper = `function ${REMOTE_CONTROL_LOAD_GATE_MARKER}(){return"undefined"!=typeof navigator&&navigator.userAgent.includes("Linux")}`;
-  const replacement = functionName == null
-    ? `${declaration}(){return ${REMOTE_CONTROL_LOAD_GATE_MARKER}()||(0,${gateHook})("1042620455");${helper}}`
-    : `${declaration}(){${helper}return ${REMOTE_CONTROL_LOAD_GATE_MARKER}()||(0,${gateHook})("1042620455")}`;
-  return source.slice(0, match.index) + replacement + source.slice(match.index + match[0].length);
+  const patched = patchRemoteConnectionsLoader(source);
+  if (patched != null) return patched;
+  console.warn("WARN: Could not find unique remote-control loader rollout gate - skipping Linux remote-control load gate patch");
+  return source;
 }
 
 // The main process syncs experimental feature enablement to every connected
@@ -797,49 +738,30 @@ function applyLinuxRemoteControlCopyPatch(source) {
   return hasMarker ? patched : `/*${REMOTE_CONTROL_COPY_MARKER}*/${patched}`;
 }
 
+// Navigation and settings now consume the same tab selector. Leave
+// connection and authorization predicates untouched.
 function applyLinuxRemoteControlSettingsUxPatch(source) {
-  let patched = replaceLinuxRemoteControlCopy(source).patched;
-  patched = applyLinuxRemoteControlOutboundTabGatePatch(patched);
-
-  return patched;
-}
-
-function applyLinuxRemoteControlOutboundTabGatePatch(source) {
-  if (source.includes(REMOTE_CONTROL_OUTBOUND_TAB_GATE_MARKER)) {
-    return source;
-  }
-
-  const gates = [...source.matchAll(/([A-Za-z_$][\w$]*)=\(0,[A-Za-z_$][\w$]*\.[A-Za-z_$][\w$]*\)\("782640499"\)/gu)];
-  const currentGate = /(?<state>[A-Za-z_$][\w$]*)&&(?<negation>!?)(?<getter>[A-Za-z_$][\w$]*)\((?<gate>[A-Za-z_$][\w$]*\.[A-Za-z_$][\w$]*),(?<id>[A-Za-z_$][\w$]*)\)&&(?<items>[A-Za-z_$][\w$]*)\.push\((?<route>[A-Za-z_$][\w$]*)\("access-other-devices",(?<platform>[A-Za-z_$][\w$]*)\)\)/gu;
-  const current = [...source.matchAll(currentGate)].filter((match) =>
-    source.includes(`let ${match.groups.id}="782640499"`),
+  const I = DEVICE_KEY_IDENT;
+  const pattern = new RegExp(
+    String.raw`(?<prefix>(?<state>${I})=(?<enabled>${I})&&\(0,${I}\.${I}\)\(\{remoteControlConnectionsState:(?<get>${I})\(${I}\.${I}\),slingshotEnabled:\k<get>\(${I}\.${I},(?<gates>${I})\.${I}\)\}\),` +
+    String.raw`(?<gate>${I})="page"===${I}\?${I}\.${I}:${I}\.${I},(?<items>${I})=\[\];return \k<state>&&\k<items>\.push\("control-this-mac"\),\(\k<state>\|\|0\)&&)` +
+    String.raw`(?<patched>\(\/\*codexLinuxRemoteControlOutboundTabGate\*\/\(typeof navigator!="undefined"&&navigator\.userAgent\.includes\("Linux"\)\)\|\|)?(?<hidden>!\k<get>\(\k<gate>,\k<gates>\.${I}\))(?<close>\))?&&\k<items>\.push\("access-other-devices"\),\k<enabled>&&`,
+    "gu",
   );
-  if (gates.length === 0 && current.length === 1) {
-    const match = current[0];
-    const g = match.groups;
-    return source.slice(0, match.index) +
-      `${g.state}&&/*${REMOTE_CONTROL_OUTBOUND_TAB_GATE_MARKER}*/(typeof navigator!=\`undefined\`&&navigator.userAgent.includes(\`Linux\`)||${g.negation}${g.getter}(${g.gate},${g.id}))&&${g.items}.push(${g.route}("access-other-devices",${g.platform}))` +
-      source.slice(match.index + match[0].length);
-  }
-  if (gates.length !== 1) {
+  const matches = [...source.matchAll(pattern)];
+  const markers = source.split(REMOTE_CONTROL_OUTBOUND_TAB_GATE_MARKER).length - 1;
+  if (matches.length !== 1 || Boolean(matches[0].groups.patched) !== Boolean(matches[0].groups.close) ||
+      markers !== Number(Boolean(matches[0].groups.patched))) {
     console.warn("WARN: Could not find unique remote-control outbound tab gate - skipping Linux outbound tab gate patch");
     return source;
   }
-
-  const [, hiddenGateVar] = gates[0];
-  const negatedGate = new RegExp(
-    `([A-Za-z_$][\\w$]*)=!${escapeRegExp(hiddenGateVar)}(?=,[A-Za-z_$][\\w$]*=null==[A-Za-z_$][\\w$]*[,;])`,
-    "gu",
-  );
-  const consumers = [...source.matchAll(negatedGate)];
-  if (consumers.length !== 1) {
-    console.warn("WARN: Could not find remote-control outbound tab gate consumer - skipping Linux outbound tab gate patch");
-    return source;
-  }
-  return source.replace(
-    negatedGate,
-    `$1=/*${REMOTE_CONTROL_OUTBOUND_TAB_GATE_MARKER}*/(typeof navigator!=\`undefined\`&&navigator.userAgent.includes(\`Linux\`)||!${hiddenGateVar})`,
-  );
+  const [match] = matches;
+  const { prefix, hidden, patched } = match.groups;
+  if (patched) return source;
+  const start = match.index + prefix.length;
+  return source.slice(0, start) +
+    `(/*${REMOTE_CONTROL_OUTBOUND_TAB_GATE_MARKER}*/(typeof navigator!="undefined"&&navigator.userAgent.includes("Linux"))||${hidden})` +
+    source.slice(start + hidden.length);
 }
 
 // The settings page polls remote connections every 15s from an effect
@@ -1222,28 +1144,6 @@ function applyCurrentRemoteMobileActiveStatusPatch(source) {
 }
 
 
-// Preserve upstream's cloud and outbound remote-control turn discovery.
-// Linux's local app server also discovers a thread on its first turn or item.
-function remoteMobileConversationHydrationGuardPattern(patched) {
-  const I = DEVICE_KEY_IDENT;
-  const marker = patched
-    ? `/\\*${REMOTE_MOBILE_CONVERSATION_HYDRATION_MARKER}\\*/`
-    : "";
-  const localHost = '"local"===this\\.manager\\.getHostId\\(\\)';
-  const localItems = patched
-    ? `\\|\\|${localHost}&&\\("item/started"===\\k<notification>\\.method\\|\\|"item/completed"===\\k<notification>\\.method\\)`
-    : "";
-  const localHostAlternative = patched ? `\\|\\|${localHost}` : "";
-  return new RegExp(
-    `(?<prefix>return null!=(?<pending>${I})\\?\\(\\k<pending>\\.ignored\\.add\\((?<ignore>${I})\\),` +
-    `this\\.buffer\\.buffer\\((?<delivery>${I}),\\k<ignore>\\)\\):)` +
-    `\\(${marker}(?<turnMethods>"turn/started"===(?<notification>${I})\\.method\\|\\|"turn/completed"===\\k<notification>\\.method)${localItems}\\)&&` +
-    `\\((?<upstreamHosts>!!this\\.manager\\.isCloudHost\\|\\|!!\\(0,${I}\\.${I}\\)\\(this\\.manager\\.getHostId\\(\\)\\))${localHostAlternative}\\)` +
-    `(?<suffix>&&\\(this\\.beginDiscovery\\((?<conversation>${I}),\\k<ignore>\\),this\\.buffer\\.buffer\\(\\k<delivery>,\\k<ignore>\\)\\)\\})`,
-    "gu",
-  );
-}
-
 const REMOTE_MOBILE_BEGIN_DISCOVERY_GUARD = new RegExp(
   `beginDiscovery\\((?<conversation>${DEVICE_KEY_IDENT}),${DEVICE_KEY_IDENT}\\)\\{if\\(this\\.pending\\.has\\(\\k<conversation>\\)\\|\\|` +
   `this\\.context\\.threadStore\\.conversations\\.has\\(\\k<conversation>\\)\\|\\|` +
@@ -1251,12 +1151,40 @@ const REMOTE_MOBILE_BEGIN_DISCOVERY_GUARD = new RegExp(
   "gu",
 );
 
+// Upstream discovers unknown conversations only on cloud hosts and only for
+// turn/started and turn/completed. Linux also discovers local-host
+// conversations (started from mobile) and buffers their item/started and
+// item/completed notifications until the thread is hydrated.
+function remoteMobileConversationHydrationGuardPattern({ patched = false, flags = "u" } = {}) {
+  const I = DEVICE_KEY_IDENT;
+  const methods = patched
+    ? `(?:/\\*${REMOTE_MOBILE_CONVERSATION_HYDRATION_MARKER}\\*/)?` +
+      `\\("turn/started"===\\k<notification>\\.method\\|\\|"turn/completed"===\\k<notification>\\.method\\|\\|` +
+      `"local"===this\\.manager\\.getHostId\\(\\)&&\\("item/started"===\\k<notification>\\.method\\|\\|` +
+      `"item/completed"===\\k<notification>\\.method\\)\\)`
+    : `\\("turn/started"===\\k<notification>\\.method\\|\\|"turn/completed"===\\k<notification>\\.method\\)`;
+  const hosts = patched
+    ? `\\(!!this\\.manager\\.isCloudHost\\|\\|!!\\(0,(?<hostNamespace>${I})\\.(?<hostPredicate>${I})\\)\\(this\\.manager\\.getHostId\\(\\)\\)\\|\\|` +
+      `"local"===this\\.manager\\.getHostId\\(\\)\\)`
+    : `\\(!!this\\.manager\\.isCloudHost\\|\\|!!\\(0,(?<hostNamespace>${I})\\.(?<hostPredicate>${I})\\)\\(this\\.manager\\.getHostId\\(\\)\\)\\)`;
+  return new RegExp(
+    // Discovery already pending: upstream buffers everything except thread
+    // start/status notifications; Linux keeps that branch byte-identical.
+    `(?<pendingBranch>return null!=(?<pending>${I})\\?\\(\\k<pending>\\.ignored\\.add\\((?<ignore>${I})\\),` +
+      `"thread/started"!==(?<notification>${I})\\.method&&this\\.buffer\\.buffer\\((?<delivery>${I}),\\k<ignore>\\)&&` +
+      `"thread/status/changed"!==\\k<notification>\\.method\\):)` +
+      `${methods}&&${hosts}&&` +
+      `\\(this\\.beginDiscovery\\((?<conversation>${I}),\\k<ignore>\\),this\\.buffer\\.buffer\\(\\k<delivery>,\\k<ignore>\\)\\)\\}`,
+    flags,
+  );
+}
+
 function remoteMobileConversationHydrationContract(source) {
   const pristineMatches = [
-    ...source.matchAll(remoteMobileConversationHydrationGuardPattern(false)),
+    ...source.matchAll(remoteMobileConversationHydrationGuardPattern({ flags: "gu" })),
   ];
   const patchedMatches = [
-    ...source.matchAll(remoteMobileConversationHydrationGuardPattern(true)),
+    ...source.matchAll(remoteMobileConversationHydrationGuardPattern({ patched: true, flags: "gu" })),
   ];
   const markerCount = source.split(REMOTE_MOBILE_CONVERSATION_HYDRATION_MARKER).length - 1;
   const state = markerCount === 0 && pristineMatches.length === 1 && patchedMatches.length === 0
@@ -1298,11 +1226,14 @@ function applyLinuxRemoteMobileConversationHydrationPatch(source) {
   }
   if (contract.state === "patched") return source;
 
-  const { prefix, turnMethods, notification, upstreamHosts, suffix } = contract.match.groups;
-  const localHost = '"local"===this.manager.getHostId()';
-  const localItems = `"item/started"===${notification}.method||"item/completed"===${notification}.method`;
-  const replacement = `${prefix}(/*${REMOTE_MOBILE_CONVERSATION_HYDRATION_MARKER}*/` +
-    `${turnMethods}||${localHost}&&(${localItems}))&&(${upstreamHosts}||${localHost})${suffix}`;
+  const { conversation, notification, pendingBranch, ignore, delivery, hostNamespace, hostPredicate } = contract.match.groups;
+  const replacement =
+    pendingBranch +
+    `/*${REMOTE_MOBILE_CONVERSATION_HYDRATION_MARKER}*/` +
+    `("turn/started"===${notification}.method||"turn/completed"===${notification}.method||` +
+    `"local"===this.manager.getHostId()&&("item/started"===${notification}.method||"item/completed"===${notification}.method))&&` +
+    `(!!this.manager.isCloudHost||!!(0,${hostNamespace}.${hostPredicate})(this.manager.getHostId())||"local"===this.manager.getHostId())&&` +
+    `(this.beginDiscovery(${conversation},${ignore}),this.buffer.buffer(${delivery},${ignore}))}`;
   return source.slice(0, contract.match.index) + replacement +
     source.slice(contract.match.index + contract.match[0].length);
 }
@@ -1338,11 +1269,12 @@ function applyLinuxRemoteMobileReasoningSummaryPatch(source) {
   const owner = functionHeaders.at(-1);
   const functionStart = owner?.match.index ?? -1;
   const turnStartPrefix = functionStart === -1 ? "" : source.slice(functionStart, logIndex);
+  // The turn start resolves the summary only when the request leaves it
+  // unset: model configuration, then the runtime override, then the thread
+  // settings or the "none" default.
   const currentSummaryPattern =
-    /(?<prefix>let |,)(?<summary>[A-Za-z_$][\w$]*)=[A-Za-z_$][\w$]*\?\.summary\?\?"none";(?<latestSettings>[A-Za-z_$][\w$]*)\?\.summary!==void 0&&\(\k<summary>=\k<latestSettings>\.summary\),null!=(?<runtime>[A-Za-z_$][\w$]*)\.reasoningSummaryOverride&&\(\k<summary>=\k<runtime>\.reasoningSummaryOverride\),\k<summary>=null==(?<modelConfig>[A-Za-z_$][\w$]*)\?null:\k<modelConfig>\.model_reasoning_summary\?\?\k<summary>,void 0!==(?<request>[A-Za-z_$][\w$]*)\.summary&&\(\k<summary>=\k<request>\.summary\);/u;
-  const summaryMatches = [
-    ...turnStartPrefix.matchAll(new RegExp(currentSummaryPattern.source, "gu")),
-  ];
+    /(?<summary>[A-Za-z_$][\w$]*)=(?<request>[A-Za-z_$][\w$]*)\.summary;if\(void 0===\k<summary>\)\{let\{summary:(?<fallback>[A-Za-z_$][\w$]*)=[A-Za-z_$][\w$]*\.summary\?\?"none"\}=[A-Za-z_$][\w$]*;\k<summary>=null==(?<modelConfig>[A-Za-z_$][\w$]*)\?null:\k<modelConfig>\.model_reasoning_summary\?\?[A-Za-z_$][\w$]*\.reasoningSummaryOverride\?\?\k<fallback>\}/gu;
+  const summaryMatches = [...turnStartPrefix.matchAll(currentSummaryPattern)];
   if (summaryMatches.length === 0) {
     console.warn(
       "WARN: Could not find reasoning-summary turn-start resolver - skipping Linux remote mobile summary patch",
@@ -1358,13 +1290,15 @@ function applyLinuxRemoteMobileReasoningSummaryPatch(source) {
 
   const [summaryMatch] = summaryMatches;
   const { request: requestVar, summary: summaryVar } = summaryMatch.groups;
-  const modernResolverHeader =
+  // The turn-start operation receives its options object from the caller
+  // that also owns `turnStarts`; the Linux host flag rides along with it.
+  const resolverHeader =
     /async function\(\{manager:(?<manager>[A-Za-z_$][\w$]*),conversationId:(?<conversation>[A-Za-z_$][\w$]*),operation:(?<operation>[A-Za-z_$][\w$]*),capabilities:/gu;
-  const modernPatchedResolverHeader =
+  const patchedResolverHeader =
     /async function\(\{manager:(?<manager>[A-Za-z_$][\w$]*),conversationId:(?<conversation>[A-Za-z_$][\w$]*),operation:(?<operation>[A-Za-z_$][\w$]*),codexLinuxRemoteMobileHost:(?<mobile>[A-Za-z_$][\w$]*),capabilities:/gu;
-  const modernCaller =
+  const caller =
     /(?<prefix>[A-Za-z_$][\w$]*=\{manager:(?<manager>[A-Za-z_$][\w$]*),conversationId:(?<conversation>[A-Za-z_$][\w$]*),operation:[A-Za-z_$][\w$]*,)(?=turnStarts:)/gu;
-  const modernPatchedCaller =
+  const patchedCaller =
     /(?<prefix>[A-Za-z_$][\w$]*=\{manager:(?<manager>[A-Za-z_$][\w$]*),conversationId:(?<conversation>[A-Za-z_$][\w$]*),operation:[A-Za-z_$][\w$]*,)codexLinuxRemoteMobileHost:"local"===\k<manager>\.getHostId\(\)&&"durable"===\k<manager>\.getConversation\(\k<conversation>\)\?\.mode,(?=turnStarts:)/gu;
   const enclosingModernHeaders = pattern => [...source.slice(0, logIndex).matchAll(pattern)].filter(match => {
     const paramsOpen = match.index + "async function(".length;
@@ -1374,116 +1308,47 @@ function applyLinuxRemoteMobileReasoningSummaryPatch(source) {
       /^(?:,[A-Za-z_$][\w$]*)*\)$/.test(source.slice(paramsClose + 1, bodyOpen)) &&
       findMatchingBrace(source, bodyOpen) > logIndex;
   });
-  const modernHeaders = enclosingModernHeaders(modernResolverHeader);
-  const modernPatchedHeaders = enclosingModernHeaders(modernPatchedResolverHeader);
-  const modernCallers = [...source.matchAll(modernCaller)];
-  const modernPatchedCallers = [...source.matchAll(modernPatchedCaller)];
-  if (modernHeaders.length + modernPatchedHeaders.length > 0 || modernCallers.length + modernPatchedCallers.length > 0) {
-    const absoluteMatchStart = functionStart + summaryMatch.index;
-    const absoluteMatchEnd = absoluteMatchStart + summaryMatch[0].length;
-    const modernSuffix =
-      `/*${REMOTE_MOBILE_REASONING_SUMMARY_MARKER}*/` +
-      `navigator.userAgent.includes("Linux")&&codexLinuxRemoteMobileHost&&void 0===${requestVar}.summary&&(${summaryVar}="none");`;
-    const resolverIsPatched = source.startsWith(modernSuffix, absoluteMatchEnd);
-    if (
-      resolverIsPatched && modernHeaders.length === 0 && modernPatchedHeaders.length === 1 &&
-      modernCallers.length === 0 && modernPatchedCallers.length === 1
-    ) {
-      return source;
-    }
-    if (
-      resolverIsPatched || modernHeaders.length !== 1 || modernPatchedHeaders.length !== 0 ||
-      modernCallers.length !== 1 || modernPatchedCallers.length !== 0 ||
-      source.includes(REMOTE_MOBILE_REASONING_SUMMARY_MARKER)
-    ) {
-      console.warn(
-        "WARN: Found ambiguous or incomplete reasoning-summary resolver/caller contract - skipping Linux remote mobile summary patch",
-      );
-      return source;
-    }
-    const header = modernHeaders[0];
-    const caller = modernCallers[0];
-    const headerReplacement = header[0].replace(
-      `operation:${header.groups.operation},capabilities:`,
-      `operation:${header.groups.operation},codexLinuxRemoteMobileHost:codexLinuxRemoteMobileHost,capabilities:`,
-    );
-    const callerReplacement =
-      `${caller.groups.prefix}codexLinuxRemoteMobileHost:"local"===${caller.groups.manager}.getHostId()&&` +
-      `"durable"===${caller.groups.manager}.getConversation(${caller.groups.conversation})?.mode,`;
-    const edits = [
-      { index: absoluteMatchEnd, length: 0, replacement: modernSuffix },
-      { index: header.index, length: header[0].length, replacement: headerReplacement },
-      { index: caller.index, length: caller[0].length, replacement: callerReplacement },
-    ].sort((left, right) => right.index - left.index);
-    return edits.reduce(
-      (patched, edit) => patched.slice(0, edit.index) + edit.replacement + patched.slice(edit.index + edit.length),
-      source,
-    );
-  }
-  const functionHeader = turnStartPrefix.match(/async function ([A-Za-z_$][\w$]*)\(([A-Za-z_$][\w$]*)[,)]/u);
-  const helperName = functionHeader?.[1];
-  const callerPrefix =
-    `(?<prefix>${helperName == null ? "\\}" : escapeRegExp(helperName)}\\((?<manager>[A-Za-z_$][\\w$]*),` +
-      `[A-Za-z_$][\\w$]*,[A-Za-z_$][\\w$]*,[A-Za-z_$][\\w$]*,[A-Za-z_$][\\w$]*,` +
-      `(?<conversation>[A-Za-z_$][\\w$]*),\\{)`;
-  const callerContract =
-    `(?=canUseProjectlessWorkspace:!(?<classifier>\\(0,[A-Za-z_$][\\w$]*\\.[A-Za-z_$][\\w$]*\\))\\(\\k<manager>\\.getHostId\\(\\)\\),[\\s\\S]{0,1000}?` +
-    `reasoningSummaryOverride:!0===\\k<manager>\\.getDefaultFeatureOverride\\("concurrent_reasoning_summaries"\\)\\|\\|[A-Za-z_$][\\w$]*\\?"detailed":null)`;
-  const isHelperCall = match => helperName != null || match.index === owner.end;
-  const pristineCallerMatches = [...source.matchAll(new RegExp(callerPrefix + callerContract, "gu"))].filter(isHelperCall);
-  const patchedCallerPattern = new RegExp(
-    callerPrefix +
-      `codexLinuxRemoteMobileHost:(?<patchedClassifier>\\(0,[A-Za-z_$][\\w$]*\\.[A-Za-z_$][\\w$]*\\))\\(\\k<manager>\\.getHostId\\(\\)\\)&&` +
-      `"durable"===\\k<conversation>\\.mode,` +
-      `(?=canUseProjectlessWorkspace:!\\k<patchedClassifier>\\(\\k<manager>\\.getHostId\\(\\)\\),[\\s\\S]{0,1000}?` +
-      `reasoningSummaryOverride:!0===\\k<manager>\\.getDefaultFeatureOverride\\("concurrent_reasoning_summaries"\\)\\|\\|[A-Za-z_$][\\w$]*\\?"detailed":null)`,
-    "gu",
-  );
-  const patchedCallerMatches = [...source.matchAll(patchedCallerPattern)].filter(isHelperCall);
-
-  const patchedResolverSuffix =
+  const headers = enclosingModernHeaders(resolverHeader);
+  const patchedHeaders = enclosingModernHeaders(patchedResolverHeader);
+  const callers = [...source.matchAll(caller)];
+  const patchedCallers = [...source.matchAll(patchedCaller)];
+  const absoluteMatchEnd = functionStart + summaryMatch.index + summaryMatch[0].length;
+  const suffix =
     `/*${REMOTE_MOBILE_REASONING_SUMMARY_MARKER}*/` +
-    `navigator.userAgent.includes("Linux")&&${summaryMatch.groups.runtime}.codexLinuxRemoteMobileHost&&void 0===${requestVar}.summary&&(${summaryVar}="none");`;
-  const absoluteMatchStart = functionStart + summaryMatch.index;
-  const absoluteMatchEnd = absoluteMatchStart + summaryMatch[0].length;
-  const resolverIsPatched = source.startsWith(patchedResolverSuffix, absoluteMatchEnd);
+    `navigator.userAgent.includes("Linux")&&codexLinuxRemoteMobileHost&&void 0===${requestVar}.summary&&(${summaryVar}="none");`;
+  const resolverIsPatched = source.startsWith(suffix, absoluteMatchEnd);
   const markerCount = source.split(REMOTE_MOBILE_REASONING_SUMMARY_MARKER).length - 1;
-  const completePristinePair =
-    !resolverIsPatched &&
-    markerCount === 0 &&
-    pristineCallerMatches.length === 1 &&
-    patchedCallerMatches.length === 0;
-  const completePatchedPair =
-    resolverIsPatched &&
-    markerCount === 1 &&
-    pristineCallerMatches.length === 0 &&
-    patchedCallerMatches.length === 1;
-
-  if (completePatchedPair) {
+  if (
+    resolverIsPatched && markerCount === 1 && headers.length === 0 && patchedHeaders.length === 1 &&
+    callers.length === 0 && patchedCallers.length === 1
+  ) {
     return source;
   }
-  if (!completePristinePair) {
+  if (
+    resolverIsPatched || markerCount !== 0 || headers.length !== 1 || patchedHeaders.length !== 0 ||
+    callers.length !== 1 || patchedCallers.length !== 0
+  ) {
     console.warn(
       "WARN: Found ambiguous or incomplete reasoning-summary resolver/caller contract - skipping Linux remote mobile summary patch",
     );
     return source;
   }
-
-  const replacement =
-    `${summaryMatch[0]}/*${REMOTE_MOBILE_REASONING_SUMMARY_MARKER}*/` +
-    `navigator.userAgent.includes("Linux")&&${summaryMatch.groups.runtime}.codexLinuxRemoteMobileHost&&void 0===${requestVar}.summary&&(${summaryVar}="none");`;
-  const [currentCallerMatch] = pristineCallerMatches;
+  const [header] = headers;
+  const [callerMatch] = callers;
+  const headerReplacement = header[0].replace(
+    `operation:${header.groups.operation},capabilities:`,
+    `operation:${header.groups.operation},codexLinuxRemoteMobileHost:codexLinuxRemoteMobileHost,capabilities:`,
+  );
   const callerReplacement =
-    `${currentCallerMatch.groups.prefix}codexLinuxRemoteMobileHost:` +
-    `${currentCallerMatch.groups.classifier}(${currentCallerMatch.groups.manager}.getHostId())&&` +
-    `"durable"===${currentCallerMatch.groups.conversation}.mode,`;
+    `${callerMatch.groups.prefix}codexLinuxRemoteMobileHost:"local"===${callerMatch.groups.manager}.getHostId()&&` +
+    `"durable"===${callerMatch.groups.manager}.getConversation(${callerMatch.groups.conversation})?.mode,`;
   const edits = [
-    { index: absoluteMatchStart, length: summaryMatch[0].length, replacement },
-    { index: currentCallerMatch.index, length: currentCallerMatch[0].length, replacement: callerReplacement },
+    { index: absoluteMatchEnd, length: 0, replacement: suffix },
+    { index: header.index, length: header[0].length, replacement: headerReplacement },
+    { index: callerMatch.index, length: callerMatch[0].length, replacement: callerReplacement },
   ].sort((left, right) => right.index - left.index);
   return edits.reduce(
-    (patched, edit) =>
-      `${patched.slice(0, edit.index)}${edit.replacement}${patched.slice(edit.index + edit.length)}`,
+    (patched, edit) => patched.slice(0, edit.index) + edit.replacement + patched.slice(edit.index + edit.length),
     source,
   );
 }
@@ -1515,9 +1380,7 @@ module.exports = [
   {
     id: "linux-remote-control-load-gate",
     phase: "webview-asset",
-    assetNeedles: ['"1042620455"', '"features.remote_connections"'],
-    assetMatch: matchesLinuxRemoteControlLoadGateContract,
-    matchPolicy: "all",
+    assetNeedles: REMOTE_CONNECTIONS_LOADER_ASSET_NEEDLES,
     order: 20_118,
     ciPolicy: "optional",
     missingDescription: "remote-control loader gate bundle",
@@ -1558,7 +1421,7 @@ module.exports = [
   {
     id: "linux-remote-control-settings-ux",
     phase: "webview-asset",
-    assetNeedles: ['"782640499"', '"settings.remoteConnections.refresh"'],
+    assetNeedles: ['.push("control-this-mac")', '.push("access-other-devices")', "remoteControlConnectionsState:", "slingshotEnabled:"],
     order: 20_135,
     ciPolicy: "optional",
     missingDescription: "remote connections settings bundle",
@@ -1589,7 +1452,7 @@ module.exports = [
   {
     id: "linux-remote-mobile-reasoning-summary-none",
     phase: "webview-asset",
-    assetNeedles: ["Reasoning summary turn-start config resolved", "reasoningSummaryOverride", "canUseProjectlessWorkspace:"],
+    assetNeedles: ["Reasoning summary turn-start config resolved", "reasoningSummaryOverride", "turnStarts:"],
     order: 20_149,
     ciPolicy: "optional",
     missingDescription: "turn-start reasoning summary resolver",

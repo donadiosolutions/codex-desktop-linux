@@ -51,7 +51,7 @@ test("current signed observable view patch stays idempotent and parses", {
   skip: !process.env.CODEX_SIGNED_EXTRACTED_APP,
 }, () => {
   const dir = path.join(process.env.CODEX_SIGNED_EXTRACTED_APP, ".vite/build");
-  const owners = fs.readdirSync(dir).filter(name => name.startsWith("early-bootstrap")).map(name => fs.readFileSync(path.join(dir, name), "utf8")).filter(text => text.includes("Rendered automation card in the app.") && text.includes("Local automation changes must use the Automations app after migration consent."));
+  const owners = fs.readdirSync(dir).filter(name => name.startsWith("early-bootstrap")).map(name => fs.readFileSync(path.join(dir, name), "utf8")).filter(text => text.includes("Rendered automation card in the app.") && text.includes("isLocalMigrationActive()") && text.includes("executeNativeUpdateTool="));
   assert.equal(owners.length, 1);
   const patched = applyObservableAutomationViewPatch(owners[0]);
   assert.notEqual(patched, owners[0]);
@@ -118,4 +118,31 @@ test("inline update handlers preserve the native and migration guards", async ()
   host.habitatAutomationsService={isLocalMigrationActive:()=>true};
   assert.equal((await host.executeUpdateTool(request)).response.success,false);
   assert.throws(()=>applyObservableAutomationViewPatch(source.replace("isLocalMigrationActive()","unknownMigrationState()")),/did not match/);
+});
+
+test("signed 26.1209 view keeps the snapshot and respects local migration and native guards", async () => {
+  const { host } = require("./fixtures/upstream-26.1209-view.json");
+  const patched = applyObservableAutomationViewPatch(host);
+  const reads = [];
+  const item = { kind: "cron", name: "Report", prompt: "Compile", rrule: "FREQ=DAILY", status: "ACTIVE" };
+  const context = vm.createContext({
+    i3: { _: { automations: { async getAutomation(id) { reads.push(id); return id === "existing" ? item : null; } } } },
+    etK: { yW: { safeParse: data => ({ success: true, data }) } },
+  });
+  const Host = vm.runInContext(patched + ";AutomationHost", context);
+  const service = new Host();
+  const request = (id, hostId = "local") => ({ hostId, argumentsValue: { mode: "view", id } });
+  const found = await service.executeUpdateTool(request("existing"));
+  assert.deepEqual(JSON.parse(found.response.contentItems[1].text).snapshot, item);
+  let checks = 0;
+  const absent = await service.executeNativeUpdateTool(request("unknown"), { assertCurrent() { checks++; } });
+  assert.equal(checks, 2);
+  assert.equal(JSON.parse(absent.response.contentItems[1].text).viewStatus, "not_found");
+  assert.equal((await service.executeUpdateTool(request("existing", "remote"))).response.success, false);
+  for (const owner of [null, "owner"]) {
+    service.habitatAutomationsService = { isLocalMigrationActive: () => true, getMigrationOwner: () => owner };
+    assert.equal((await service.executeUpdateTool(request("existing"))).response.success, false);
+  }
+  assert.deepEqual(reads, ["existing", "unknown"]);
+  assert.equal(applyObservableAutomationViewPatch(patched), patched);
 });

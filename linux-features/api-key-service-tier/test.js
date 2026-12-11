@@ -48,7 +48,7 @@ function currentGateFixture() {
 }
 
 function currentModelFixture() {
-  return 'function i({additionalAvailableModels:e,apiKeyDaybreakSupported:t=!1,authMethod:n,availableModels:a,defaultModel:s,enabledReasoningEfforts:o,hasConfiguredModelCatalog:l,includeUltraReasoningEffort:u,isCustomModelProvider:d=!1,models:c,useHiddenModels:p}){let h=[],f=null,m=c.some(e=>e.supportedReasoningEfforts.some(({reasoningEffort:e})=>"max"===e)),g=u&&c.some(e=>e.supportedReasoningEfforts.some(({reasoningEffort:e})=>"ultra"===e));return c.forEach(i=>{if(function({additionalAvailableModels:e,apiKeyDaybreakSupported:t,authMethod:n,availableModels:r,hasConfiguredModelCatalog:i,isCustomModelProvider:a,model:s,useHiddenModels:o}){let l=s.availableAccessPrograms?.cyber;return("apikey"!==n||!!t||null==l||!(l.length>0)||!!l.includes("standard"))&&(e?.has(s.model)===!0||"codex-auto-review"!==s.model&&(i&&!s.hidden||(o&&!a&&"amazonBedrock"!==n?r.has(s.model)||"apikey"===n&&t&&!s.hidden&&l?.some(e=>"standard"!==e)===!0:!s.hidden)))}({additionalAvailableModels:e,apiKeyDaybreakSupported:t,authMethod:n,availableModels:a,hasConfiguredModelCatalog:l,isCustomModelProvider:d,model:i,useHiddenModels:p})){let e=u?i.supportedReasoningEfforts:i.supportedReasoningEfforts.filter(({reasoningEffort:e})=>"ultra"!==e),t=("copilot"===n?[e.find(e=>"medium"===e.reasoningEffort)??{reasoningEffort:"medium",description:"medium effort"}]:e).filter(({reasoningEffort:e})=>(0,r.eE)(e)&&o.has(e)),a={...i,supportedReasoningEfforts:t};h.push(a),i.isDefault&&(f=a)}}),null==f&&(f=h.find(e=>e.model===s)??null),{models:h,defaultModel:f,hasModelSupportingMaxReasoningEffort:m,hasModelSupportingUltraReasoningEffort:g}}';
+  return 'function i({additionalAvailableModels:e,apiKeyDaybreakSupported:t=!1,authMethod:n,autoModesEnabled:i=!1,enabledReasoningEfforts:a,includeUltraReasoningEffort:s,models:o}){let l=[],u=null,d=o.some(e=>e.supportedReasoningEfforts.some(({reasoningEffort:e})=>"max"===e)),c=s&&o.some(e=>e.supportedReasoningEfforts.some(({reasoningEffort:e})=>"ultra"===e));return o.forEach(o=>{if(function({additionalAvailableModels:e,apiKeyDaybreakSupported:t,authMethod:n,model:r}){let i=r.availableAccessPrograms?.cyber;return("apikey"!==n||!!t||null==i||!(i.length>0)||!!i.includes("standard"))&&(e?.has(r.model)===!0||"codex-auto-review"!==r.model&&!r.hidden)}({additionalAvailableModels:e,apiKeyDaybreakSupported:t,authMethod:n,model:o})){let e=s?o.supportedReasoningEfforts:o.supportedReasoningEfforts.filter(({reasoningEffort:e})=>"ultra"!==e),t=("copilot"===n?[e.find(e=>"medium"===e.reasoningEffort)??{reasoningEffort:"medium",description:"medium effort"}]:e).filter(({reasoningEffort:e})=>(0,r.eE)(e)&&(i&&"auto"===o.model||a.has(e))),d={...o,supportedReasoningEfforts:t};l.push(d),o.isDefault&&(u=d)}}),{models:l,defaultModel:u??l[0]??null,hasModelSupportingMaxReasoningEffort:d,hasModelSupportingUltraReasoningEffort:c}}';
 }
 
 function currentResolverFixture() {
@@ -234,20 +234,26 @@ test("model list entries are marked only when loaded for API-key hosts", () => {
   const patched = applyPatchTwice(applyApiKeyModelMarkerPatch, currentModelFixture());
   assert.match(
     patched,
-    /a=\{\.\.\.i,supportedReasoningEfforts:t,codexLinuxApiKeyServiceTierModel:"apikey"===n\}/,
+    /d=\{\.\.\.o,supportedReasoningEfforts:t,codexLinuxApiKeyServiceTierModel:"apikey"===n\}/,
   );
   const catalog = Function("r", `${patched};return i;`)({ eE: () => true });
-  const run = (authMethod) => catalog({
+  const run = (authMethod, apiKeyDaybreakSupported = false) => catalog({
     authMethod,
-    availableModels: new Set(["gpt-5"]),
-    defaultModel: "gpt-5",
+    apiKeyDaybreakSupported,
     enabledReasoningEfforts: new Set(["medium"]),
     includeUltraReasoningEffort: false,
-    models: [{ model: "gpt-5", hidden: false, isDefault: true, supportedReasoningEfforts: [] }],
-    useHiddenModels: false,
+    models: [
+      { model: "gpt-5", hidden: false, isDefault: true, supportedReasoningEfforts: [] },
+      { model: "hidden", hidden: true, supportedReasoningEfforts: [] },
+      { model: "codex-auto-review", supportedReasoningEfforts: [] },
+      { model: "restricted", availableAccessPrograms: { cyber: ["enterprise"] }, supportedReasoningEfforts: [] },
+      { model: "ordinary", availableAccessPrograms: { cyber: ["standard"] }, supportedReasoningEfforts: [] },
+    ],
   });
   assert.equal(run("apikey").models[0].codexLinuxApiKeyServiceTierModel, true);
   assert.equal(run("chatgpt").models[0].codexLinuxApiKeyServiceTierModel, false);
+  assert.deepEqual(run("apikey").models.map(({ model }) => model), ["gpt-5", "ordinary"]);
+  assert.deepEqual(run("apikey", true).models.map(({ model }) => model), ["gpt-5", "restricted", "ordinary"]);
 });
 
 test("model list marker rejects the superseded pre-Daybreak signature byte-identically", () => {

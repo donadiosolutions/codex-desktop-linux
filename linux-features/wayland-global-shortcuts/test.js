@@ -17,8 +17,7 @@ for (const dictation of [false, true]) {
       assert.doesNotThrow(() => new vm.Script(patched));
       assert.equal(applyFeatures(patched, { dictation, shortcuts }), patched);
       const ids = Array.from(patched.matchAll(/linuxCommandId:"([^"]+)"/g), (m) => m[1]);
-      assert.deepEqual(ids.filter((id) => id.startsWith("globalDictation")).sort(), dictation
-        ? ["globalDictationHold", "globalDictationSingleTap"] : []);
+      assert.equal(patched.includes('linuxCommandId:{"primary":"globalDictationHold","single-tap":"globalDictationSingleTap"}[r]'), dictation);
       assert.deepEqual(ids.filter((id) => !id.startsWith("globalDictation")).sort(), shortcuts
         ? ["appshots", "hotkeyWindow", "meetings", "openAvatarOverlay", "realtimeVoice"] : []);
       assert.equal(patched.includes("codex-linux-global-dictation-v3"), dictation);
@@ -31,6 +30,20 @@ for (const dictation of [false, true]) {
     });
   }
 }
+
+test("Quick Chat shortcut routing preserves the upstream callback guard", () => {
+  const source = mainBundleFixture();
+  const callback = source.match(/onPressed:\(\)=>\{enabled&&[^{}?]*\?e\(\)\.catch[\s\S]*?:a\(\)\}/)?.[0];
+  assert.ok(callback);
+  const patched = applyWaylandGlobalShortcutsPatch(source);
+  assert.ok(patched.includes('linuxCommandId:"openAvatarOverlay"'));
+  assert.ok(patched.includes(callback));
+});
+
+test("Quick Chat shortcut routing rejects a callback missing the upstream guard", () => {
+  const source = mainBundleFixture().replace("enabled&&", "");
+  assert.equal(applyWaylandGlobalShortcutsPatch(source), source);
+});
 
 test("app shortcut drift leaves its input unchanged", () => {
   const source = mainBundleFixture().replace("this.toggle()", "this.unknownSpotlightHandler()");

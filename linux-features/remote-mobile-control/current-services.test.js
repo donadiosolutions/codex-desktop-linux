@@ -1,7 +1,7 @@
 "use strict";
 
 const assert = require("node:assert/strict");
-const { createHash } = require("node:crypto");
+const { findWebviewAssetsContaining } = require("../../scripts/patches/lib/assets.js");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
@@ -99,25 +99,23 @@ test("current host toggle preserves request rejection without publishing a statu
   await assert.rejects(toggle(scope, "remote-ssh:example", true), (actual) => actual === error);
 });
 
-test("signed current service bundles match fixtures and change only RPC params", {
-  skip: !process.env.CODEX_SIGNED_APP,
+test("signed host toggles change only the RPC params in each owner", {
+  skip: !process.env.CODEX_SIGNED_EXTRACTED_APP,
 }, () => {
-  const descriptors = require("./patch.js");
-  const descriptor = descriptors.find((entry) => entry.id === "linux-remote-control-enable-for-host-params");
-  assert.equal(descriptor.matchPolicy, "all");
-  for (const owner of [fixture, ...fixture.additionalOwners]) {
-    const source = fs.readFileSync(path.join(process.env.CODEX_SIGNED_APP, "webview/assets", owner.asset), "utf8");
-    assert.equal(createHash("sha256").update(source).digest("hex"), owner.sha256);
-    assert.ok(source.includes(owner.hostToggleModule));
-    assert.equal(descriptor.pattern.test(owner.asset), true);
-    assert.equal(descriptor.assetMatch(source), true);
-    const patched = applyCurrentRemoteControlHostParamsPatch(source);
-    assert.notEqual(patched, null);
-    assert.equal(patched, source.replace(
+  const app = process.env.CODEX_SIGNED_EXTRACTED_APP;
+  const descriptor = require("./patch.js").find(
+    (entry) => entry.id === "linux-remote-control-enable-for-host-params",
+  );
+  const owners = findWebviewAssetsContaining(app, descriptor.assetNeedles);
+  assert.ok(owners.length > 0);
+  for (const name of owners) {
+    const source = fs.readFileSync(path.join(app, "webview/assets", name), "utf8");
+    const expected = source.replace(
       '"remoteControl/disable",null)',
       '"remoteControl/disable",void 0/*codexLinuxRemoteControlEnableForHostParams*/)',
-    ));
-    assert.equal(applyCurrentRemoteControlHostParamsPatch(patched), patched);
-    assert.equal(descriptor.apply(source), patched);
+    );
+    assert.notEqual(expected, source, name);
+    assert.equal(descriptor.apply(source), expected, name);
+    assert.equal(descriptor.apply(expected), expected, name);
   }
 });

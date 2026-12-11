@@ -8,12 +8,12 @@ const { applyPetOverlayPatch } = require("./patch.js");
 const { findMatchingBrace } = require("../../scripts/patches/lib/minified-js.js");
 const fixture = fs.readFileSync(path.join(__dirname, "fixtures/current-signed-shape.js"), "utf8");
 
-test("signed 26.1103 layout and proximity tracker preserves every KWin coordinate hook", () => {
+test("nested layout and proximity tracker preserve every KWin coordinate hook", () => {
   const patched = applyPetOverlayPatch(fixture);
   assert.notEqual(patched, fixture);
   assert.equal(applyPetOverlayPatch(patched), patched);
   assert.doesNotThrow(() => new vm.Script(patched));
-  for (const name of ["sendCursorPointToAvatarOverlay", "sendComputerUseCursorLocationToRenderer",
+  for (const name of ["sendCursorPointToAvatarOverlay", "cursorPointInWindow",
     "isOverlayWindowPointerDragActive", "publishRemoteHostedPIPContentHost", "snapQuickChatToPosition"]) {
     const signature = new RegExp(`(?<![\\w$.])${name}\\([^{}]*\\)\\{`).exec(patched);
     assert.ok(signature, name);
@@ -40,7 +40,7 @@ test("unknown proximity tracker shape leaves the entire current bundle unchanged
 for (const [platform, ozone, nativeKWin, constrained] of [
   ["linux", "wayland", true, false],
   ["linux", "wayland", false, true],
-  ["linux", "x11", false, false],
+  ["linux", "x11", false, true],
   ["win32", "", false, true],
   ["darwin", "", false, false],
 ]) test(`signed layout retains manager context: ${platform} ${ozone} KWin=${nativeKWin}`, () => {

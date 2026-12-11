@@ -73,16 +73,16 @@ function resumeHarness(source, trustedServicesKey, chunks) {
     `(${IDENT})="local"===(${IDENT})\\.hostConfig\\.kind`,
     "g",
   ));
-  const cache = only(resumeSource, new RegExp(
-    `(${IDENT})=${local[1]}\\?await (${IDENT})\\(${local[2]},\\{waitForReconcile:${IDENT}\\.browserUseTinysky\\}\\):null`,
-    "g",
-  ));
   const features = only(resumeSource, new RegExp(
-    `(${IDENT})=${local[1]}\\?(${IDENT})\\(\\):${IDENT}\\.desktopFeatureAvailability`,
+    `(${IDENT})=${local[1]}\\?\\(0,(${IDENT})\\.(${IDENT})\\)\\(\\):${IDENT}\\.desktopFeatureAvailability`,
     "g",
   ));
   const posture = only(resumeSource, new RegExp(
-    `(${IDENT})=${features[1]}\\.browserUseTinysky\\?${cache[1]}:null`,
+    `(${IDENT})=${local[1]}&&${features[1]}\\.browserUseTinysky\\?await (${IDENT})\\(${local[2]}\\):null`,
+    "g",
+  ));
+  const cache = only(resumeSource, new RegExp(
+    `(${IDENT})=${local[1]}&&!${features[1]}\\.browserUseTinysky\\?await ${posture[2]}\\(${local[2]},\\{waitForReconcile:!1\\}\\):${posture[1]}`,
     "g",
   ));
   const select = only(resumeSource, new RegExp(
@@ -152,8 +152,8 @@ function resumeHarness(source, trustedServicesKey, chunks) {
     },
     [fileUrls[1]]: { pathToFileURL: url.pathToFileURL },
     [platforms[1]]: { linux: "linux" },
-    [cache[2]]: async () => cached,
-    [features[2]]: () => ({ browserUseTinysky: true }),
+    [posture[2]]: async () => cached,
+    [features[2]]: { [features[3]]: () => ({ browserUseTinysky: true }) },
     [select[1]]: () => {
       if (connectionKind === "local") throw Error("Unexpected fallback instead of cached selection");
       return cached.selection;

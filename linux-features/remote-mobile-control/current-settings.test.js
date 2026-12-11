@@ -1,20 +1,13 @@
 "use strict";
 const assert=require('node:assert/strict');
-const fs=require('node:fs');
-const path=require('node:path');
 const vm=require('node:vm');
-const {createHash}=require('node:crypto');
 const test=require('node:test');
 const fixture=require('./fixtures/upstream-26.1029.61003-settings.json');
 const descriptors=require('./patch.js');
 const descriptor=id=>descriptors.find(d=>d.id===id);
-test('current settings outbound gate survives copy stage and exposes Linux tab',()=>{
- const d=descriptor('linux-remote-control-settings-ux');
-
- const original=fixture.gate+";";const p=d.apply(original);assert.notEqual(p,original);assert.equal(d.apply(p),p);
- for(const [platform,hide,want]of [['Linux',true,true],['Mac',true,false],['Mac',false,true]]){
-  const ctx={navigator:{userAgent:platform},G:{Zj:()=>hide},tD:null};vm.runInNewContext(p,ctx);assert.equal(ctx.nV,want);
- }
+test("outbound tabs reject a detached rollout assignment", () => {
+  const patch = descriptor("linux-remote-control-settings-ux");
+  assert.equal(patch.apply(fixture.gate), fixture.gate);
 });
 test('current native service refresh selects and patches 5-second effect',()=>{
  const d=descriptor('linux-remote-connections-refresh'),source=fixture.refreshContract+';'+fixture.effect;
@@ -25,14 +18,6 @@ test('current revoke resets active setup and retains cache/telemetry wiring',()=
  assert.equal(d.assetMatch(fixture.revoke),true);const p=d.apply(fixture.revoke);assert.notEqual(p,fixture.revoke);assert.equal(d.apply(p),p);
  assert.match(p,/ei\(null\)/);assert.match(p,/ej\.invalidate\(\)/);assert.match(p,/onRevokeResult:/);
 });
-test('signed current settings passes ordered descriptor stack and remains ESM', {skip:!process.env.CODEX_SIGNED_APP},()=>{
- let source=fs.readFileSync(path.join(process.env.CODEX_SIGNED_APP,'webview/assets',fixture.asset),'utf8');assert.equal(createHash('sha256').update(source).digest('hex'),fixture.sha256);
- for(const id of ['linux-remote-control-copy','linux-remote-control-settings-ux','linux-remote-control-client-revoke-setup-reset','linux-remote-connections-refresh']){
-  const d=descriptor(id);if(d.assetMatch)assert.ok(d.assetMatch(source),id);const p=d.apply(source);assert.notEqual(p,source,id);assert.equal(d.apply(p),p,id);source=p;
- }
- new vm.Script(source.replace(/export const /g,'const '));
-});
-
 test('current revoke clears only the last known peer and never discards local cache',()=>{
  const p=descriptor('linux-remote-control-client-revoke-setup-reset').apply(fixture.revoke);
  const {findMatchingBrace}=require('../../scripts/patches/lib/minified-js.js');
@@ -103,23 +88,11 @@ test("current inline refresh preserves cancellation and installs resume triggers
  new vm.Script(patched);
 });
 
-test("settings sidebar retains access state while bypassing the aliased outbound tab gate", () => {
+test("outbound tabs reject retired sidebar-only selectors", () => {
   const patch = descriptor("linux-remote-control-settings-ux");
   for (const negation of ["", "!"]) {
     const source = 'let f="782640499";function tabs(e,t,s){let o=[];s&&' +
       negation + 'e(c.P,f)&&o.push(p("access-other-devices",t));return o}';
-    const patched = patch.apply(source);
-    assert.notEqual(patched, source);
-    assert.equal(patch.apply(patched), patched);
-    for (const userAgent of ["Linux", "Macintosh"]) {
-      const tabs = vm.runInNewContext(`${patched};tabs`, {
-        c: { P: "gate" }, p: (id) => id, navigator: { userAgent },
-      });
-      for (const gate of [false, true]) {
-        assert.equal(tabs(() => gate, "local", false).length, 0);
-        assert.equal(tabs(() => gate, "local", true).length,
-          Number(userAgent === "Linux" || (negation === "!" ? !gate : gate)));
-      }
-    }
+    assert.equal(patch.apply(source), source);
   }
 });

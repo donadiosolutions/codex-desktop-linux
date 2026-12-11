@@ -108,10 +108,11 @@ function patchApp(extractedDir) {
   }
   // The desktop store can live in the renderer. A duplicate desktop store
   // across either location is ambiguous and must leave every copy intact.
-  const worker = targets.filter(({ name }) => name === `${buildDir}/app-server-host.js`);
-  const desktop = targets.filter(({ name }) => name !== `${buildDir}/app-server-host.js`);
-  if (desktop.length !== 1 || worker.length > 1) {
-    const reason = `Expected one desktop conversation store and at most one worker store, found ${desktop.length} desktop and ${worker.length} worker`;
+  const worker = targets.filter(({ name }) =>
+    /^\.vite\/build\/app-server-host(?:-\d+-[0-9a-f]+)?\.js$/.test(name));
+  const desktopCount = targets.length - worker.length;
+  if (desktopCount !== 1 || worker.length > 1) {
+    const reason = `Expected one desktop conversation store and at most one worker store, found ${desktopCount} desktop and ${worker.length} worker`;
     console.warn(`WARN: ${reason}`);
     return { matched: 0, changed: 0, reason };
   }

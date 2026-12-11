@@ -63,6 +63,9 @@ cd codex-desktop-linux
 
 Gentoo's application merge ignores `EMERGE_DEFAULT_OPTS` to install through the
 generated ebuild rather than reuse a binary package. Global Portage settings are unchanged.
+The official `resources/native/remote-control-device-key.node` module links
+`libcrypto.so.3` (OpenSSL 3 ABI). On OpenSSL 4 systems, the ebuild uses
+`dev-libs/openssl-compat:3`; `dev-libs/openssl:0/3` also satisfies this dependency.
 Gentoo has a phase-aware dependency and package-resource framework for audited
 features. `ui-tweaks`, `remote-mobile-control` and
 `community-features-in-gui-settings` are supported and remain
@@ -287,7 +290,6 @@ requirements, known limitations, configuration, and tests.
 |---|---|---|
 | `account-switcher` | Experimental encrypted ChatGPT login switching from the profile menu; requires Secret Service and `secret-tool`; shares local chats and settings | [Docs](linux-features/account-switcher/README.md) |
 | `agent-workspace` | Agent-workspace settings and bridge for hidden desktop environments | [Docs](linux-features/agent-workspace/README.md) |
-| `api-key-model-visibility` | Show models reported by API-key authenticated compatible providers | [Docs](linux-features/api-key-model-visibility/README.md) |
 | `api-key-service-tier` | Fast/service-tier UI for API-key authenticated compatible providers | [Docs](linux-features/api-key-service-tier/README.md) |
 | `app-server-main-process` | Allow authorized sudo in Full access by launching the local app-server from the main process | [Docs](linux-features/app-server-main-process/README.md) |
 | `appshots` | Capture and crop the focused Linux window from the composer | [Docs](linux-features/appshots/README.md) |
@@ -297,13 +299,13 @@ requirements, known limitations, configuration, and tests.
 | `browser-proxy` | Pass explicit proxy settings to Browser Use network helpers | [Docs](linux-features/browser-proxy/README.md) |
 | `chatgpt-dil-markdown-fallback` | Show saved Markdown when an interactive ChatGPT reply cannot render | [Docs](linux-features/chatgpt-dil-markdown-fallback/README.md) |
 | `chatgpt-dots-any-country` | Keep ChatGPT Dots entry points visible when the account response is country-gated | [Docs](linux-features/chatgpt-dots-any-country/README.md) |
-| `chatgpt-sidebar-separate-history` | Default the ChatGPT history filter to Chat and remember Chat / Work / All selections | [Docs](linux-features/chatgpt-sidebar-separate-history/README.md) |
+| `chatgpt-sidebar-separate-history` | Show only ChatGPT conversations in the ChatGPT sidebar; Codex Work stays in the Codex sidebar | [Docs](linux-features/chatgpt-sidebar-separate-history/README.md) |
 | `chronicle-skysight` | Opt-in Linux desktop activity memory and restricted Skysight MCP tools | [Docs](linux-features/chronicle-skysight/README.md) |
 | `codex-micro` | Work Louder Codex Micro hotplug and hidraw policy using upstream `node-hid` | [Docs](linux-features/codex-micro/README.md) |
 | `community-features-in-gui-settings` | Browse public features, declared subfeatures and enabled local features atop General settings; build-selection counts and statuses, English and Simplified Chinese UI | [Docs](linux-features/community-features-in-gui-settings/README.md) |
 | `community-profile-isolation` | Isolate Community Codex/Electron state and child CLI resolution from official ChatGPT | [Docs](linux-features/community-profile-isolation/README.md) |
 | `computer-use-linux` | Linux desktop-control UI and native MCP backend | [Docs](linux-features/computer-use-linux/README.md) |
-| `copilot-reasoning-effort` | Persistent reasoning-effort defaults for Copilot-auth sessions | [Docs](linux-features/copilot-reasoning-effort/README.md) |
+| `copilot-reasoning-effort` | Select model-supported reasoning effort for the next turn in Copilot-auth sessions | [Docs](linux-features/copilot-reasoning-effort/README.md) |
 | `desktop-identity` | Use the Community desktop entry for notification and child-process desktop identity | [Docs](linux-features/desktop-identity/README.md) |
 | `desktop-new-window` | Add a New Window action to the ChatGPT Community desktop launcher | [Docs](linux-features/desktop-new-window/README.md) |
 | `directory-only-working-tree-watch` | Bounded Watchbound working-tree watching | [Docs](linux-features/directory-only-working-tree-watch/README.md) |
@@ -335,7 +337,6 @@ requirements, known limitations, configuration, and tests.
 | `subagent-model-metadata` | Preserve child model and effort through summary caching | [Docs](linux-features/subagent-model-metadata/README.md) |
 | `start-minimized-to-tray` | Add opt-in General settings to start hidden in the tray, either on every launch or only at login autostart | [Docs](linux-features/start-minimized-to-tray/README.md) |
 | `thorium-chrome-plugin` | Add Thorium to the official bundled Chrome integration | [Docs](linux-features/thorium-chrome-plugin/README.md) |
-| `tray-usage` | Show usage remaining in the Linux system-tray menu | [Docs](linux-features/tray-usage/README.md) |
 | `usage-limit-send-attempt` | Keep Send available in local Codex threads when the signed-in account reports exhausted usage | [Docs](linux-features/usage-limit-send-attempt/README.md) |
 | `ui-tweaks` | Optional visual and interaction customizations | [Docs](linux-features/ui-tweaks/README.md) |
 

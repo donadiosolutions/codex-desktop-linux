@@ -270,13 +270,13 @@ test("normalized summary forks keep the original configured model and patch both
   }
 });
 
-test("26.1120 patches the conversation stores in the app-server host and renderer async asset", () => {
+test("26.1209 patches the conversation stores in the app-server host and renderer async asset", () => {
   const source = fs.readFileSync(path.join(__dirname, "fixture-current.js"), "utf8")
     .replace("function vo(e){return{id:e.conversationId,", "function vo(input){let e=o()((0,n.Z)(input));return{id:e.conversationId,");
   const patched = applyPatch(source);
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), "subagent-renderer-"));
   try {
-    const host = ".vite/build/app-server-host.js";
+    const host = ".vite/build/app-server-host-691-2f8ea49d22eb4c69.js";
     const renderer = "webview/assets/async/49792.fixture.js";
     for (const file of [host, renderer]) {
       fs.mkdirSync(path.dirname(path.join(temp, file)), { recursive: true });
@@ -291,6 +291,13 @@ test("26.1120 patches the conversation stores in the app-server host and rendere
 
     fs.writeFileSync(path.join(temp, host), source);
     fs.writeFileSync(path.join(temp, renderer), source);
+    const duplicateWorker = path.join(temp, ".vite/build/app-server-host-817-3d4d4867644c35fc.js");
+    fs.writeFileSync(duplicateWorker, source);
+    assert.equal(descriptor.apply(temp).matched, 0);
+    for (const file of [host, renderer, duplicateWorker]) {
+      assert.equal(fs.readFileSync(path.resolve(temp, file), "utf8"), source);
+    }
+    fs.unlinkSync(duplicateWorker);
     fs.writeFileSync(path.join(temp, ".vite/build/desktop.js"), source);
     assert.equal(descriptor.apply(temp).matched, 0);
     for (const file of [host, renderer, ".vite/build/desktop.js"]) {

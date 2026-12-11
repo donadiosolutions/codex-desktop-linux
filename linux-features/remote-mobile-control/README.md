@@ -65,8 +65,10 @@ What it changes:
   upstream re-enrollment predicate, which only recognizes the prefixed form.
 - Lets the remote-control Connections UI render on Linux when upstream marks
   the feature unavailable or withholds the remote-control visibility rollout.
-- Keeps the `Control other devices` settings tab reachable on Linux so this
-  desktop can authorize outbound control of another enrolled device.
+- Keeps the `Control other devices` settings tab, its panels, and their
+  pairing and authorization dialogs reachable on Linux so this desktop can
+  authorize outbound control of another enrolled device. Upstream connection
+  state and account authorization still apply.
 - Refreshes the remote Connections settings state every 5 seconds and
   immediately after focus, visibility, online, or resume signals.
 - Extends upstream's event-discovery queue to recognize unknown local threads
@@ -155,8 +157,8 @@ feature descriptor to appear exactly once in this table.
 | `linux-remote-control-feature-sync` | `shared-boundary` | Enables `remote_control` in the main-process experimental feature sync only for the local app server and excludes Remote SSH, WSL, and cloud hosts. |
 | `linux-remote-control-visibility` | `outbound-control` | Exposes remote-control Connections UI when the server permits it. |
 | `linux-remote-control-copy` | `shared-boundary` | Rewrites Linux copy shared by host setup and outbound Connections. |
-| `linux-remote-control-settings-ux` | `shared-boundary` | Adapts the shared Connections copy and outbound-control visibility without reviving the retired upstream SSH installer. |
-| `linux-remote-control-client-revoke-setup-reset` | `mobile-host` | Resets this host's active mobile pairing state only after the last external controller is removed. |
+| `linux-remote-control-settings-ux` | `shared-boundary` | Adapts the shared Connections tab selector used by navigation and settings, without changing connection eligibility, account authorization, or reviving the retired upstream SSH installer. |
+| `linux-remote-control-client-revoke-setup-reset` | `mobile-host` | Resets this host's mobile setup state (the `codex-mobile-has-connected-device` application state) only after the last external controller is removed. |
 | `linux-remote-connections-refresh` | `shared-boundary` | Refreshes the shared Connections list without starting or enabling any host runtime. |
 | `linux-remote-mobile-reasoning-summary-none` | `mobile-host` | Prevents inherited or rollout-forced reasoning summaries from polluting this host's mobile transcript. |
 | `linux-remote-mobile-conversation-hydration` | `mobile-host` | Extends upstream's hydration queue to recover unknown local conversations from ordered turn and item notifications. |

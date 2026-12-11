@@ -98,14 +98,17 @@ function enclosingClass(source, index) {
   return null;
 }
 
+// The signed host rejects migrated writes before invoking the shared handler.
+const MIGRATION_MESSAGE = String.raw`(?:"Local automation changes must use the Automations app after migration consent\."|null!=this\.habitatAutomationsService\.getMigrationOwner\(\)\?"No change was saved\. Sync is complete\.[^"]*":"No change was saved\. Sync hasn[^"]*")`;
+
 function classDelegatesToHandler(classContract, handlerName) {
   const escapedHandlerName = handlerName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const currentDelegation = new RegExp(
     `executeUpdateTool\\((${IDENT})\\)\\{return this\\.#(${IDENT})\\(\\1,this\\)\\}` +
-    `[\\s\\S]*?#\\2\\((${IDENT}),(${IDENT})\\)\\{return \\3\\.hostId!==${IDENT}\\.${IDENT}\\?` +
+    `[\\s\\S]*?#\\2\\((${IDENT}),(${IDENT})\\)\\{return(?: \\3\\.hostId!==${IDENT}\\.${IDENT}|"local"!==\\3\\.hostId)\\?` +
     `Promise\\.resolve\\(\\{response:\\{success:!1,contentItems:\\[\\{type:"inputText",text:"Automations are only supported for local threads\\."\\}\\]\\}\\}\\):` +
     `this\\.habitatAutomationsService\\?\\.isLocalMigrationActive\\(\\)\\?` +
-    `Promise\\.resolve\\(\\{response:\\{success:!1,contentItems:\\[\\{type:"inputText",text:"Local automation changes must use the Automations app after migration consent\\."\\}\\]\\}\\}\\):` +
+    `Promise\\.resolve\\(\\{response:\\{success:!1,contentItems:\\[\\{type:"inputText",text:${MIGRATION_MESSAGE}\\}\\]\\}\\}\\):` +
     `${escapedHandlerName}\\(\\4,\\3,`, "u",
   );
   return currentDelegation.test(classContract.source);
@@ -141,20 +144,37 @@ function observableViewMethod(storeId, readExpression) {
   return `async view({id:${storeId}}){return{item:${readExpression}}}`;
 }
 
+// The imported formatter intentionally reduces successful mutations to id and
+// status. Format view results separately so the snapshot survives, while
+// upstream retains its device-only and Page attachment instructions.
+const IMPORTED_VIEW_FORMATTER = '(value=>({contentItems:[{type:"inputText",text:value.viewStatus==="not_found"?' +
+  '"Automation does not exist in the app.":"Read automation from the app."},' +
+  '{type:"inputText",text:JSON.stringify(value)}],success:!0}))';
+
+function importedFormatterContract(handler) {
+  const calls = [...handler.source.matchAll(new RegExp(
+    `return\\{response:\\(0,(${IDENT}\\.${IDENT})\\)\\(\\)\\}`, "gu",
+  ))];
+  if (calls.length !== 1) return false;
+  const formatter = `(0,${calls[0][1]})`;
+  return handler.source.includes(`${formatter}({automationId:`) &&
+    handler.source.includes(`${formatter}({mode:`);
+}
+
 function currentAutomationViewContract(source) {
   const outputMatches = [...source.matchAll(AUTOMATION_OUTPUT_HELPER)];
   const handlerMatches = [...source.matchAll(new RegExp(CURRENT_DELETE_HANDLER.source, "gu"))];
   const storeMatches = [...source.matchAll(new RegExp(CURRENT_PRIVATE_STORE_DELETE_METHOD.source, "gu"))];
-  if (outputMatches.length !== 1 || handlerMatches.length !== 1 || storeMatches.length === 0) {
+  if (outputMatches.length > 1 || handlerMatches.length !== 1 || storeMatches.length === 0) {
     return null;
   }
 
   const output = outputMatches[0];
-  if (output.groups.view != null) return null;
+  if (output?.groups.view != null) return null;
   const handlerMatch = handlerMatches[0];
   const handler = enclosingHandler(source, handlerMatch.index);
   if (handler == null || handler.host !== handlerMatch[6]) return null;
-  if (!handler.source.includes(`return{response:${output[1]}()}`)) return null;
+  if (output ? !handler.source.includes(`return{response:${output[1]}()}`) : !importedFormatterContract(handler)) return null;
   const linkedStore = linkedStoreContract(source, storeMatches, handler.name);
   if (linkedStore == null) return null;
 
@@ -165,20 +185,20 @@ function patchedAutomationViewContract(source) {
   if (source.split(OBSERVABLE_AUTOMATION_VIEW_MARKER).length !== 2) return null;
   const outputMatches = [...source.matchAll(AUTOMATION_OUTPUT_HELPER)];
   const storeMatches = [...source.matchAll(new RegExp(STORE_VIEW_METHOD.source, "gu"))];
-  if (outputMatches.length !== 1 || storeMatches.length === 0) return null;
+  if (outputMatches.length > 1 || storeMatches.length === 0) return null;
   const output = outputMatches[0];
-  if (output.groups.view == null) return null;
+  if (output && output.groups.view == null) return null;
 
   const markerIndex = source.indexOf(OBSERVABLE_AUTOMATION_VIEW_MARKER);
   const handler = enclosingHandler(source, markerIndex);
-  if (handler == null) return null;
+  if (handler == null || (!output && !importedFormatterContract(handler))) return null;
   const viewBranch = new RegExp(
     `if\\((${IDENT})\\.mode===\`view\`\\)\\{let codexLinuxAutomationViewId=\\1\\.id\\?\\?\`\`;try\\{` +
       `let\\{item:codexLinuxAutomationViewItem\\}=await (${IDENT})\\.view\\(\\{id:codexLinuxAutomationViewId\\}\\)`,
     "u",
   ).exec(handler.source);
   if (viewBranch == null || viewBranch[2] !== handler.host) return null;
-  const expectedBranch = observableViewBranch(viewBranch[1], viewBranch[2], output[1]);
+  const expectedBranch = observableViewBranch(viewBranch[1], viewBranch[2], output?.[1] ?? IMPORTED_VIEW_FORMATTER);
   if (!occursExactlyOnce(handler.source, expectedBranch)) return null;
   const linkedStore = linkedStoreContract(source, storeMatches, handler.name);
   if (linkedStore == null) return null;
@@ -217,7 +237,7 @@ function nameInlineViewHandler(source) {
   // Extract only the handler behind the unchanged local-host and migration guards.
   const prefix = source.slice(owner.open, start);
   if (!prefix.endsWith(":") || !prefix.includes("isLocalMigrationActive()?") ||
-      !prefix.includes("Local automation changes must use the Automations app after migration consent.")) return source;
+      !new RegExp(MIGRATION_MESSAGE, "u").test(prefix)) return source;
   const declaration = text.replace("async function(", `async function ${name}(`);
   const classStart = source.lastIndexOf(`class ${owner.name}`, owner.open);
   return source.slice(0, classStart) + declaration + source.slice(classStart, start) + name + source.slice(end + 1);
@@ -236,13 +256,14 @@ function applyObservableAutomationViewPatch(source) {
     throw new Error("Observable automation view contract did not match the current or patched bundle");
   }
 
-  const outputFunction = contract.output[1];
-  const outputValue = contract.output[2];
-  const outputNeedle = contract.output[0];
-  const viewText = `${outputValue}.mode==="view"?${outputValue}.viewStatus==="not_found"?` +
-    '"Automation does not exist in the app.":"Read automation from the app.":';
-  // Keep the upstream create response and its Page and Dashboard instructions.
-  const outputReplacement = outputNeedle.replace(contract.output.groups.create, (create) => viewText + create);
+  const outputFunction = contract.output?.[1] ?? IMPORTED_VIEW_FORMATTER;
+  if (contract.output) {
+    const outputValue = contract.output[2];
+    const viewText = `${outputValue}.mode==="view"?${outputValue}.viewStatus==="not_found"?` +
+      '"Automation does not exist in the app.":"Read automation from the app.":';
+    const replacement = contract.output[0].replace(contract.output.groups.create, create => viewText + create);
+    source = source.replace(contract.output[0], () => replacement);
+  }
 
   const argumentValue = contract.handler[1];
   const host = contract.handler[6];
@@ -254,7 +275,6 @@ function applyObservableAutomationViewPatch(source) {
   const viewMethod = observableViewMethod(store[3], readExpression);
 
   let patched = source
-    .replace(outputNeedle, () => outputReplacement)
     .replace(contract.handler[0], viewBranch + contract.handler[0])
     .replace(contract.linkedStore.store[0], viewMethod + contract.linkedStore.store[0]);
   {

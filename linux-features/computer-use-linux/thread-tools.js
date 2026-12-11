@@ -12,10 +12,9 @@ function creationRequest(source) {
   ))];
   if (matches.length !== 1) return null;
   const [request] = matches;
-  // The second local assignment prepares instructions before returning the
-  // runtime inputs. Keep it intact and tie the request to this same owner.
+  // The request must use the Desktop MCP predicate from its own input builder.
   const owners = [...source.matchAll(new RegExp(
-    String.raw`async readInputs\([^()]*\)\{let\{scope:${ID},hostId:(?<host>${ID}),requestClient:${ID},dynamicTools:(?<client>${ID})\}=this\.params,[^;]*,(?<local>${ID})=\(0,${ID}\.${ID}\)\(\k<host>\),(?<instructions>${ID})=\(0,${ID}\.${ID}\)\(${ID},${ID},\{disableExposureLog:${ID}\}\);return\{hasDesktopRuntime:!0,hasDeveloperInstructions:!0,isBrowserRuntime:!1,`,
+    String.raw`async readInputs\([^()]*\)\{let\{scope:(?<scope>${ID}),hostId:(?<host>${ID}),requestClient:${ID},dynamicTools:(?<client>${ID})\}=this\.params,[^;]*,(?<local>${ID})=\(0,${ID}\.${ID}\)\(\k<host>\);return\{readCloudSubagentLimit:null!=\k<scope>\?\(\)=>\(0,${ID}\.${ID}\)\(\k<scope>\):void 0,hasDesktopRuntime:!0,hasDeveloperInstructions:!0,isBrowserRuntime:!1,`,
     "g",
   ))].filter(owner => owner.groups.client === request.groups.client && owner.groups.local === request.groups.local &&
     ownsRequest(source, owner, request));
@@ -30,7 +29,7 @@ function resumeRequest(source) {
   if (matches.length !== 1) return null;
   const [request] = matches;
   const owners = [...source.matchAll(new RegExp(
-    String.raw`function ${ID}\(${ID},(?<options>${ID})\)\{let\{hostId:(?<host>${ID})\}=\k<options>,(?<nonExecutor>${ID})=\k<host>!==${ID}\.${ID},(?<local>${ID})=\(0,${ID}\.${ID}\)\(\k<host>\),${ID}=\k<nonExecutor>\?${ID}\.appServices\?\.managedWorktrees:void 0,(?<client>${ID})=\k<nonExecutor>\?new ${ID}\.${ID}\(\k<host>,\k<options>\.dispatchMessageToView\):null;return\{`,
+    String.raw`function ${ID}\(${ID},(?<host>${ID})\)\{let (?<nonExecutor>${ID})=\k<host>!==${ID}\.${ID},(?<local>${ID})=\(0,${ID}\.${ID}\)\(\k<host>\),${ID}=\k<nonExecutor>\?${ID}\.appServices\?\.managedWorktrees:void 0,(?<client>${ID})=\k<nonExecutor>\?new ${ID}\.${ID}\(\k<host>\):null;return\{`,
     "g",
   ))].filter(owner => owner.groups.client === request.groups.client && ownsRequest(source, owner, request) &&
     source.slice(owner.index + owner[0].length, request.index).includes(`isBrowserRuntime:!1,usesDesktopMcp:${owner.groups.local},`));

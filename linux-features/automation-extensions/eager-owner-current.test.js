@@ -11,8 +11,8 @@ const {
 } = require("./eager-update.js");
 
 const owner = 'OGL(e,t,n){let r,x={},M="automation_update";n.d(t,{},{B2:x,Fy:M,VV:function(){return null==r&&(r={name:M,description:"Manage automations",inputSchema:{type:"object"}}),r}})}';
-const mapper = 'map(e,t,n){function catalog({tools:e,eagerToolNames:t,deferredToolNames:n,supportsDynamicToolNamespaces:s}){return e.map(e=>({type:"function",...e,...s&&(!t.has(e.name)||n.includes(e.name))?{deferLoading:!0}:{}}))}n.d(t,{build:()=>catalog})}';
-const aggregate = 'aggregate(e,t,n){var automation=n("OGL"),mapper=n("map");let tools=[(0,automation.VV)()];return(0,mapper.build)({tools:tools,eagerToolNames:new Set,deferredToolNames:[],supportsDynamicToolNamespaces:!0})}';
+const mapper = 'map(e,t,n){function catalog({tools:e,eagerToolNames:t,deferredToolNames:n}){return e.map(e=>({type:"function",...e,...!t.has(e.name)||n.includes(e.name)?{deferLoading:!0}:{}}))}n.d(t,{build:()=>catalog})}';
+const aggregate = 'aggregate(e,t,n){var automation=n("OGL"),mapper=n("map");let tools=[(0,automation.VV)()];return(0,mapper.build)({tools:tools,eagerToolNames:new Set,deferredToolNames:[]})}';
 const chunk = (toolOwner = owner, catalog = mapper, aggregator = aggregate) =>
   `export const __rspack_esm_id=1;export const __webpack_modules__={noop(e,t,n){},${toolOwner},${catalog},${aggregator}};`;
 

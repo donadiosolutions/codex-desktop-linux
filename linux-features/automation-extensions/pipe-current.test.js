@@ -20,8 +20,8 @@ test("current signed bundle forwards the Desktop pipe and synchronizes the insta
   const source = currentSource();
   const patched = descriptor.apply(source);
   assert.notEqual(patched, source);
-  assert.match(patched, /CODEX_APP_TOOLS_PIPE_PATH:process\.env\[rP\]\/\*codexLinuxForwardAutomationPipe\*\//);
-  assert.match(patched, /CODEX_APP_TOOLS_DEFERRED:s\?"1":"0"/);
+  assert.match(patched, /CODEX_APP_TOOLS_PIPE_PATH:process\.env\[ni\]\/\*codexLinuxForwardAutomationPipe\*\//);
+  assert.match(patched, /CODEX_MCP_NODE_PATH=n/);
   assert.match(patched, /codexLinuxSyncAutomationPluginBeforeResume/);
   assert.match(patched, /appServerConnection:s\}\)/);
   assert.match(patched, /appServerConnection:n\}\)/);
@@ -29,9 +29,9 @@ test("current signed bundle forwards the Desktop pipe and synchronizes the insta
 });
 
 test("current signed bundle fixture retains the computed pipe guard and WSL forwarding", () => {
-  assert.match(fixture.pipe, /process\.env\[rP\]/);
-  assert.match(fixture.pipe, /env_vars=\["WSL_INTEROP",rP\]/);
-  assert.match(fixture.pipe, /name:rP,type:"windows-only"/);
+  assert.match(fixture.pipe, /process\.env\[ni\]/);
+  assert.match(fixture.pipe, /env_vars=\["WSL_INTEROP",ni\]/);
+  assert.match(fixture.pipe, /name:ni,type:"windows-only"/);
   assert.match(fixture.sync, /config\/batchWrite/);
   assert.match(fixture.sync, /JSON\.stringify\(\{mcpServers:\{codex_app:/);
 });
@@ -42,7 +42,7 @@ test("current pristine main chunk accepts the pipe patch without changing truste
   const dir = path.join(process.env.CODEX_SIGNED_EXTRACTED_APP, ".vite/build");
   const owners = fs.readdirSync(dir).filter(name => name.startsWith("early-bootstrap"))
     .map(name => ({ file: path.join(dir, name), source: fs.readFileSync(path.join(dir, name), "utf8") }))
-    .filter(({ source }) => source.includes("pluginMcpConfigOverrides") && source.includes("CODEX_APP_TOOLS_DEFERRED"));
+    .filter(({ source }) => source.includes("pluginMcpConfigOverrides") && source.includes('"missing-pipe"'));
   assert.equal(owners.length, 1);
   const [{ file, source }] = owners;
   const patch = descriptors.find(({ id }) => id === "automation-plugin-pipe").apply;
@@ -55,7 +55,7 @@ test("current pristine main chunk accepts the pipe patch without changing truste
 
 
 test("inline plugin synchronization is named without changing the original call", () => {
-  const inline = fixture.sync.replace("async function s9(", "async function(");
+  const inline = fixture.sync.replace("async function syncPlugin(", "async function(");
   const source = [fixture.pipeDeclaration, fixture.prepare, fixture.pipe,
     `async function reconcile(options){await ${inline}(options)}`, ...fixture.callers].join(";");
   const patch = descriptors.find(({id}) => id === "automation-plugin-pipe").apply;
@@ -64,7 +64,7 @@ test("inline plugin synchronization is named without changing the original call"
   assert.equal(patch(patched), patched);
   assert.match(patched, /await codexLinuxSyncInstalledAutomationPlugin\(options\)/);
   assert.match(patched, /codexLinuxSyncAutomationPluginBeforeResume/);
-  assert.match(patched, /CODEX_APP_TOOLS_PIPE_PATH:process\.env\[rP\]/);
+  assert.match(patched, /CODEX_APP_TOOLS_PIPE_PATH:process\.env\[ni\]/);
   assert.doesNotThrow(() => new vm.Script(patched));
   assert.throws(() => patch(source + `;async function another(options){await ${inline}(options)}`), /did not match/);
 });

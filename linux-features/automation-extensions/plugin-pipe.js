@@ -24,13 +24,15 @@ function findPipeContracts(source, patched) {
     const servers = [...body.matchAll(new RegExp(`mcpServers:\\{codex_app:(${IDENT})\\}\\}=`, "gu"))];
     if (servers.length !== 1) continue;
     const server = servers[0][1];
-    const insertion = patched ? `,${PIPE_NAME}:process.env[${pipe}]/*${MARKER}*/` : "";
-    const escaped = insertion.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const insertion = `{...${server}.env,${PIPE_NAME}:process.env[${pipe}]/*${MARKER}*/}`;
+    const original = `${server}.env??{}`;
+    const value = patched ? insertion : original;
     const environments = [...body.matchAll(new RegExp(
-      `let (${IDENT})=\\{\\.\\.\\.${escapeRegExp(server)}\\.env${escaped},CODEX_APP_TOOLS_DEFERRED:${IDENT}\\?"1":"0"\\},`, "gu",
+      `,(${IDENT})=${escapeRegExp(value)}(?=[;,])`, "gu",
     ))];
-    if (environments.length !== 1 || !body.includes(`env:${environments[0][1]}`)) continue;
-    targets.push({ start: open + environments[0].index, original: environments[0][0], server, pipe });
+    if (environments.length !== 1 || !body.includes(`env:${environments[0][1]}}`)) continue;
+    const start = open + environments[0].index + environments[0][0].length - value.length;
+    targets.push({ start, original, replacement: insertion });
   }
   return targets;
 }
@@ -43,9 +45,7 @@ function applyAutomationPluginPipeForwardPatch(source) {
   }
   const targets = findPipeContracts(source, false);
   if (targets.length !== 1) throw new Error("Automation plugin pipe patch did not match the current bundle exactly once");
-  const { start, original, server, pipe } = targets[0];
-  const replacement = original.replace(`...${server}.env`,
-    `...${server}.env,${PIPE_NAME}:process.env[${pipe}]/*${MARKER}*/`);
+  const { start, original, replacement } = targets[0];
   return source.slice(0, start) + replacement + source.slice(start + original.length);
 }
 

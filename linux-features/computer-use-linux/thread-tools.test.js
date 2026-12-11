@@ -7,11 +7,11 @@ const descriptors = require("./patch.js");
 
 const fixtures = {
   "codex-app-thread-tools":
-    'class Inputs{constructor(params){this.params=params}async readInputs(e,t,r,n,a){let{scope:u,hostId:d,requestClient:v,dynamicTools:f}=this.params,g=u?.settings,w=!!u,y=null,T=(0,m.desktopMcp)(d),M=(0,C.instructions)(g,e,{disableExposureLog:n});return{hasDesktopRuntime:!0,hasDeveloperInstructions:!0,isBrowserRuntime:!1,instructionOverrides:M,readDynamicTools:async e=>{let t=await f.request(e);return T?(0,l.wrap)(t):{kind:"dynamic",tools:t}},traceRequest:e=>e}}}' +
+    'class Inputs{constructor(params){this.params=params}async readInputs(e,t,r,n,a){let{scope:u,hostId:d,requestClient:v,dynamicTools:f}=this.params,g=u?.settings,w=!!u,y=null,T=(0,m.desktopMcp)(d);return{readCloudSubagentLimit:null!=u?()=>(0,C.limit)(u):void 0,hasDesktopRuntime:!0,hasDeveloperInstructions:!0,isBrowserRuntime:!1,instructionOverrides:(0,C.instructions)(g,e,{disableExposureLog:n}),readDynamicTools:async e=>{let t=await f.request(e);return T?(0,l.wrap)(t):{kind:"dynamic",tools:t}},traceRequest:e=>e}}}' +
     'globalThis.make=async host=>new Inputs({hostId:host,dynamicTools:{request:async e=>e}}).readInputs();',
   "codex-app-resume-thread-tools":
-    'function resume(e,t){let{hostId:n}=t,r=n!==P.executor,i=(0,m.desktopMcp)(n),s=r?runtime.appServices?.managedWorktrees:void 0,o=r?new x.Dynamic(n,t.dispatchMessageToView):null;return{isBrowserRuntime:!1,usesDesktopMcp:i,readDynamicTools:null==o?void 0:e=>o.request({...e,requestedHistoryMode:"legacy"}),readCodexConfig:async()=>null}}' +
-    'globalThis.make=hostId=>resume(null,{hostId,dispatchMessageToView:()=>{}});',
+    'function resume(e,t){let r=t!==P.executor,i=(0,m.desktopMcp)(t),s=r?runtime.appServices?.managedWorktrees:void 0,o=r?new x.Dynamic(t):null;return{isBrowserRuntime:!1,usesDesktopMcp:i,readDynamicTools:null==o?void 0:e=>o.request({...e,requestedHistoryMode:"legacy"}),readCodexConfig:async()=>null}}' +
+    'globalThis.make=hostId=>resume(null,hostId);',
 };
 
 for (const [id, source] of Object.entries(fixtures)) {

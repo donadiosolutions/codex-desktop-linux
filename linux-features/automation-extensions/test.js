@@ -66,14 +66,14 @@ test("automation-extensions is disabled by default and owns both optional conten
 });
 
 const DYNAMIC_TOOLS =
-  'mjAH(e,t,n){var r=n("x1"),i="codex_app";function a({tools:e,eagerToolNames:t,deferredToolNames:n,supportsDynamicToolNamespaces:s,additionalNamespaces:o}){let l=e.map(e=>({type:"function",...e,...s&&(!t.has(e.name)||n.includes(e.name))?{deferLoading:!0}:{}}));return s?[{type:"namespace",name:i,description:r.l2,tools:l},...o]:l}n.d(t,{Nz:()=>a})}';
+  'mjAH(e,t,n){var r=n("x1"),i="codex_app";function a({tools:e,eagerToolNames:t,deferredToolNames:n,additionalNamespaces:o}){let l=e.map(e=>({type:"function",...e,...!t.has(e.name)||n.includes(e.name)?{deferLoading:!0}:{}}));return[{type:"namespace",name:i,description:r.l2,tools:l},...o]}n.d(t,{Nz:()=>a})}';
 
 test("automation_update remains eager in the current dynamic tool catalog", () => {
   const source = chunk(DYNAMIC_TOOLS);
   assert.equal(matchesAutomationUpdateEagerToolContract(source), true);
   const patched = applyAutomationUpdateEagerToolPatch(source);
   assert.notEqual(patched, source);
-  assert.match(patched, /e\.name!=="automation_update"&&s&&\(!t\.has\(e\.name\)\|\|n\.includes\(e\.name\)\)/);
+  assert.match(patched, /e\.name!=="automation_update"&&\(!t\.has\(e\.name\)\|\|n\.includes\(e\.name\)\)\?/);
   assert.equal(matchesAutomationUpdateEagerToolContract(patched), true);
   assert.equal(applyAutomationUpdateEagerToolPatch(patched), patched);
 
@@ -85,7 +85,6 @@ test("automation_update remains eager in the current dynamic tool catalog", () =
     tools: [{ name: "automation_update" }, { name: "other" }],
     eagerToolNames: new Set(),
     deferredToolNames: [],
-    supportsDynamicToolNamespaces: true,
     additionalNamespaces: [],
   })[0].tools;
   assert.deepEqual(tools.map((tool) => [tool.name, tool.deferLoading ?? false]), [
@@ -324,11 +323,11 @@ test("automation plugin enablement rejects flattened tools from another function
 // Keep runtime assertions compact while expressing the current minifier's
 // string literals, computed pipe constant, and local-host comparison order.
 function currentPipeFixture(source) {
-  return 'let rP="CODEX_APP_TOOLS_PIPE_PATH",fixtureDeferred=false;' + source
+  return 'let rP="CODEX_APP_TOOLS_PIPE_PATH";' + source
     .replace(/`([^`]*?)`/gu, (literal, value) => value.includes("${") ? literal : JSON.stringify(value))
     .replaceAll("process.env.CODEX_APP_TOOLS_PIPE_PATH", "process.env[rP]")
     .replace(/,([A-Za-z_$][\w$]*)=\{\.\.\.([A-Za-z_$][\w$]*)\.env\},/gu,
-      ';let $1={...$2.env,CODEX_APP_TOOLS_DEFERRED:fixtureDeferred?"1":"0"},')
+      ',$1=$2.env??{},')
     .replace(/([A-Za-z_$][\w$]*)\.hostConfig\.kind!=="local"/gu, '"local"!==$1.hostConfig.kind')
     .replaceAll('i.bi(e.appServerVersion,"pluginMcpConfigOverrides")', '(0,i.bi)(e.appServerVersion,"pluginMcpConfigOverrides")');
 }
@@ -359,30 +358,6 @@ test("adopted app servers receive the Desktop automation pipe explicitly", async
     () => descriptor.apply(patched + "const decoy=`codexLinuxForwardAutomationPipe`;"),
     /did not match the current bundle exactly once/,
   );
-});
-
-test("current plugin pipe preserves deferred-tool configuration", async () => {
-  const source = currentPipeFixture([
-    "const process={env:{CODEX_APP_TOOLS_PIPE_PATH:`/pipe`},resourcesPath:`/resources`};",
-    "const base={mcpServers:{codex_app:{env:{BASE:`preserved`},omit_tools_from:[`deferred`,`other`]}}};",
-    "let defer=true;function el(){return null}function K(){return{deferCodexAppTools:defer}}",
-    "async function $c({useWsl:e,resourcesPath:t=process.resourcesPath}){if(!process.env.CODEX_APP_TOOLS_PIPE_PATH)return el(`missing-pipe`);let{mcpServers:{codex_app:a}}=base,{deferCodexAppTools:o}=K();o&&(a.omit_tools_from=a.omit_tools_from?.filter(e=>e!==`deferred`));let s={...a.env,CODEX_APP_TOOLS_DEFERRED:o?`1`:`0`},u=null;return{...a,enabled:!1,env:s}}",
-    "globalThis.read=$c;globalThis.disableDefer=()=>defer=false;",
-  ].join(""));
-  const descriptor = descriptors.find(({ id }) => id === "automation-plugin-pipe");
-  const patched = descriptor.apply(source);
-  const context = vm.createContext({});
-  vm.runInContext(patched, context);
-  const config = await context.read({useWsl:false});
-  assert.equal(config.env.BASE, "preserved");
-  assert.equal(config.env.CODEX_APP_TOOLS_PIPE_PATH, "/pipe");
-  assert.equal(config.env.CODEX_APP_TOOLS_DEFERRED, "1");
-  assert.deepEqual(Array.from(config.omit_tools_from), ["other"]);
-  context.disableDefer();
-  const eagerConfig = await context.read({useWsl:false});
-  assert.equal(eagerConfig.env.CODEX_APP_TOOLS_DEFERRED, "0");
-  assert.equal(eagerConfig.env.CODEX_APP_TOOLS_PIPE_PATH, "/pipe");
-  assert.equal(descriptor.apply(patched), patched);
 });
 
 test("automation pipe forwarding fails closed on drift and incomplete markers", () => {
@@ -474,7 +449,7 @@ test("transport refresh keeps remote, unavailable, legacy and failed-reload beha
 test("transport synchronization fails closed on ambiguous owners and damaged markers", () => {
   const { descriptor, source, patched } = desktopPluginSyncContext();
   const { sync } = require("./fixtures/upstream-26.1021.22027.json");
-  assert.throws(() => descriptor.apply(source + currentPipeFixture(sync.replace("uoe(", "anotherSync(")).replace('let rP="CODEX_APP_TOOLS_PIPE_PATH",fixtureDeferred=false;', "")), /synchronization patch did not match/);
+  assert.throws(() => descriptor.apply(source + currentPipeFixture(sync.replace("uoe(", "anotherSync(")).replace('let rP="CODEX_APP_TOOLS_PIPE_PATH";', "")), /synchronization patch did not match/);
   assert.throws(() => descriptor.apply(source.replace('(0,i.bi)(e.appServerVersion,"pluginMcpConfigOverrides")', 'changed(e.appServerVersion,"pluginMcpConfigOverrides")')), /synchronization patch did not match/);
   assert.throws(() => descriptor.apply(patched.replace("await uoe(e);", "await wrongOwner(e);")), /synchronization patch did not match/);
   assert.throws(() => descriptor.apply(patched + "/*codexLinuxSyncAutomationPluginBeforeResume*/"), /synchronization patch did not match/);
