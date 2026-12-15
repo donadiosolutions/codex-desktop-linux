@@ -76,7 +76,7 @@ function sha256(contents) {
 
 function currentBundleFixture() {
   return [
-    'class CurrentWatcher{runsInsideWsl;processOwner;workspaceRoot=new Root(this);hostConfig={id:"local",' +
+    'class CurrentWatcher{runsInsideWsl;processOwner;stopSpawning;workspaceRoot=new Root(this);hostConfig={id:"local",' +
       'display_name:"Local",kind:"local"};id="local";isLocal=!0;',
     "async platformPath(){return x}",
     "getFileSystemPath(e){return e}",
@@ -106,7 +106,7 @@ const CURRENT_WORKER_LOCAL_FILE_WATCH = [
 ].join("");
 
 const CURRENT_BOOTSTRAP_LOCAL_FILE_WATCH = [
-  "async startFileWatch(e){let t=(0,q.udX)(),n=!1,r=await this.platformPath(),",
+  "async startFileWatch(e){let t=q.D9(),n=!1,r=await this.platformPath(),",
   "i=(0,ep.watch)(this.getFileSystemPath(e.path),{recursive:e.recursive},(t,n)=>{",
   "let i=null==n?null:r.join(e.path,...n.split(this.runsInsideWsl?",
   "em().win32.sep:em().sep)),a=null==i?[]:[i];null!=i&&\"rename\"===t&&",
@@ -137,13 +137,13 @@ const CURRENT_PARCEL_HELPER =
   "async function oye(e,t){return new sye(await Promise.resolve().then(" +
   "()=>r.t(93861,23)),e,t).start()}";
 const CURRENT_GIT_ROUTE_PREFIX =
-  'case"git":{let s=getIgnoreSource(),e=new t0._(s,e=>{let t=e.getPid();if(null==t)return;notify(e)});' +
+  'case"git":{let s=ig.e(),a=new AbortController,c=new Set,e=new t0._(s,e=>{let t=e.getPid();if(null==t)return;notify(e)},a.signal);' +
   'return"darwin"===process.platform&&null!=n&&(e.onWorktreeRootReady=async()=>{try{await n.onWorktreeRootReady(e.id)}catch{}}),' +
-  "{git:{getWatchIgnoreSources:s?void 0:" +
+  "{stopGitSpawnsAndWait:async()=>{a.abort(),await Promise.all(c)},git:{getWatchIgnoreSources:s?void 0:" +
   "()=>({getEnvironment:async()=>(function(){let e=process.env.HOME;" +
   'return{defaultExcludesFile:null==e?null:`${e}/.config/git/ignore`,globalConfigFiles:[]}})(),' +
-  'getWatchTargets:t4.z,pruneIgnoredDirectories:"darwin"===process.platform?"observed":"all"}),' +
-  "createExecutionHost:h=>{if(h.id===e.id&&!(0,tQ.rsL)(h))return e;" +
+  'getWatchTargets:Bee,pruneIgnoredDirectories:"darwin"===process.platform?"observed":"all"}),' +
+  "createExecutionHost:h=>{if(h.id===e.id&&!rm.r(h))return e;" +
   'if(null==n)throw Error("Git hosts require a main RPC connection");' +
   "return new nde(n,h)},startMetadataWatch:(t,n)=>t.isLocal?" +
   '"linux"===process.platform&&!1!==n.recursive?oye(n,{ignoredPaths:[]}):' +
@@ -165,7 +165,7 @@ function currentWorkerSource(route = CURRENT_PARCEL_ROUTE) {
     "(()=>{var n={",
     CURRENT_PARCEL_EXTERNAL,
     ',66418(e,t,r){"use strict";var d=r(15820);r.d(t,{},{_:class{',
-    'runsInsideWsl;processOwner;workspaceRoot=new d.n(this);hostConfig={id:"local",display_name:"Local",' +
+    'runsInsideWsl;processOwner;stopSpawning;workspaceRoot=new d.n(this);hostConfig={id:"local",display_name:"Local",' +
       'kind:"local"};id="local";isLocal=!0;',
     CURRENT_WORKER_LOCAL_FILE_WATCH,
     '}})},83481(e,t,r){"use strict";var t0=r(66418);class CurrentWorkerRemote{',
@@ -185,7 +185,7 @@ function currentBootstrapSource() {
     "exports.ids=[339],exports.modules={41251(e,t,n){\"use strict\";",
     "class CurrentSrcRemote{",
     CURRENT_BOOTSTRAP_REMOTE_FILE_WATCH,
-    '}class uq{runsInsideWsl;processOwner;workspaceRoot=new SrcRoot(this);hostConfig={id:"local",display_name:"Local",' +
+    '}class uq{runsInsideWsl;processOwner;stopSpawning;workspaceRoot=new SrcRoot(this);hostConfig={id:"local",display_name:"Local",' +
       'kind:"local"};id="local";isLocal=!0;',
     CURRENT_BOOTSTRAP_LOCAL_FILE_WATCH,
     "}}};",
@@ -337,7 +337,7 @@ test("the current OpenAI Parcel route hands the working tree to the Watchbound h
     `${CURRENT_GIT_ROUTE_PREFIX}${CURRENT_PARCEL_ROUTE}${CURRENT_GIT_ROUTE_SUFFIX}`);
 });
 
-test("signed 26.1120 resolves the Git route host through its rspack export", (t) => {
+test("resolves the Git route host through its rspack export", (t) => {
   const worker = currentWorkerSource();
   const candidate = currentBundlePair(t, { worker });
   const first = patchWorker(candidate.extractedDir);
@@ -384,12 +384,12 @@ test("the directory pruning policy retains the correlated Watchbound handoff", (
 });
 
 test("the current worker resolves the Git route host within its rspack module", (t) => {
-  const localHost = 'class db{runsInsideWsl;processOwner;workspaceRoot=new c0(this);' +
+  const localHost = 'class db{runsInsideWsl;processOwner;stopSpawning;workspaceRoot=new c0(this);' +
     'hostConfig={id:"local",display_name:"Local",kind:"local"};id="local";isLocal=!0;' +
     CURRENT_WORKER_LOCAL_FILE_WATCH + "}";
   const routePrefix = CURRENT_GIT_ROUTE_PREFIX
     .replace("new t0._(", "new db(")
-    .replace("getWatchTargets:t4.z,", "getWatchTargets:p$,");
+    .replace("getWatchTargets:Bee,", "getWatchTargets:p$,");
   const worker = [
     "(()=>{var n={",
     CURRENT_PARCEL_EXTERNAL,
@@ -431,12 +431,13 @@ test("correlates minified aliases instead of pinning their spellings", () => {
     "async function parcelStart(root,settings){return new ParcelWatcher(" +
     "await Promise.resolve().then(()=>load.t(93861,23)),root,settings).start()}";
   const gitRoutePrefix =
-    "case\"git\":{let ignoreSource=getIgnoreSource(),localHost=new hostModule.LocalHost(ignoreSource,event=>{notify(event)});" +
+    "case\"git\":{let ignoreSource=ignoreModule.read(),spawnAbort=new AbortController,spawned=new Set," +
+    "localHost=new hostModule.LocalHost(ignoreSource,event=>{notify(event)},spawnAbort.signal);" +
     "return\"darwin\"===process.platform&&null!=mainConnection&&(localHost.onWorktreeRootReady=async()=>{" +
-    "try{await mainConnection.onWorktreeRootReady(localHost.id)}catch{}}),{git:{" +
+    "try{await mainConnection.onWorktreeRootReady(localHost.id)}catch{}}),{stopGitSpawnsAndWait:async()=>{spawnAbort.abort(),await Promise.all(spawned)},git:{" +
     "getWatchIgnoreSources:ignoreSource?void 0:()=>({getEnvironment:async()=>(function(){return readIgnoreEnvironment()})()," +
     'getWatchTargets:watch.getWatchTargets,pruneIgnoredDirectories:"darwin"===process.platform?"observed":"all"}),createExecutionHost:executionOptions=>{' +
-    "if(executionOptions.id===localHost.id&&!(0,config.isRemote)(executionOptions))return localHost;" +
+    "if(executionOptions.id===localHost.id&&!hosts.isRemote(executionOptions))return localHost;" +
     "if(null==mainConnection)" +
     "throw Error(\"Git hosts require a main RPC connection\");" +
     "return new RemoteHost(mainConnection,executionOptions)}," +
@@ -750,7 +751,7 @@ test("rejects dual ownership, unrelated lookalikes, and unproven minified aliase
       name: "a routed local host with a different class",
       worker: currentWorkerSource().replace(
         "new t0._(",
-        "new other._(",
+        "new t0.OtherHost(",
       ),
     },
     {
@@ -783,6 +784,28 @@ test("rejects dual ownership, unrelated lookalikes, and unproven minified aliase
       worker: currentWorkerSource().replace(
         "await n.onWorktreeRootReady(e.id)",
         "await other.onWorktreeRootReady(e.id)",
+      ),
+    },
+    {
+      name: "the retired Git route without spawn shutdown",
+      worker: currentWorkerSource()
+        .replace("a=new AbortController,c=new Set,", "")
+        .replace("notify(e)},a.signal);", "notify(e)});")
+        .replace("stopGitSpawnsAndWait:async()=>{a.abort(),await Promise.all(c)},", ""),
+    },
+    {
+      name: "a local host spawn signal from an uncorrelated controller",
+      worker: currentWorkerSource().replace("notify(e)},a.signal);", "notify(e)},other.signal);"),
+    },
+    {
+      name: "the retired indirect ignore-source call",
+      worker: currentWorkerSource().replace("let s=ig.e(),", "let s=(0,ig.e)(),"),
+    },
+    {
+      name: "a local host class without the spawn-stop field",
+      worker: currentWorkerSource().replace(
+        "_:class{runsInsideWsl;processOwner;stopSpawning;",
+        "_:class{runsInsideWsl;processOwner;",
       ),
     },
   ];

@@ -131,7 +131,7 @@ const CURRENT_LOCAL_HOST_CLASS = new RegExp(
     '"use strict";var [^{};]{1,600};' +
     "\\k<hostModuleRequire>\\.d\\(\\k<hostModuleExports>,\\{\\},\\{" +
     `(?<hostExport>${IDENTIFIER_PATTERN}):class)` +
-    "(?<classBodyPrefix>\\{runsInsideWsl;processOwner;" +
+    "(?<classBodyPrefix>\\{runsInsideWsl;processOwner;stopSpawning;" +
     `workspaceRoot=new ${IDENTIFIER_PATTERN}(?:\\.${IDENTIFIER_PATTERN})?\\(this\\);)` +
     'hostConfig=\\{id:"local",display_name:"Local",kind:"local"\\};' +
     'id="local";isLocal=!0;',
@@ -165,9 +165,13 @@ const CURRENT_PARCEL_EXTERNAL = new RegExp(
 );
 const CURRENT_GIT_ROUTE_PREFIX_PATTERN =
   'case"git":\\{let ' +
-  `(?<ignoreSource>${IDENTIFIER_PATTERN})=(?:${IDENTIFIER_PATTERN}|\\(0,${IDENTIFIER_PATTERN}\\.${IDENTIFIER_PATTERN}\\))\\(\\),` +
+  `(?<ignoreSource>${IDENTIFIER_PATTERN})=${MEMBER_PATTERN}\\(\\),` +
+  // The current package aborts and awaits local Git spawns on shutdown: the
+  // local host receives an AbortController signal and tracks its processes.
+  `(?<spawnAbort>${IDENTIFIER_PATTERN})=new AbortController,(?<spawnSet>${IDENTIFIER_PATTERN})=new Set,` +
   `(?<localHost>${IDENTIFIER_PATTERN})=new ` +
-  `(?:(?<hostImport>${IDENTIFIER_PATTERN})\\.(?<hostMember>${IDENTIFIER_PATTERN})|(?<directHost>${IDENTIFIER_PATTERN}))\\(\\k<ignoreSource>,[\\s\\S]{0,600}?\\);` +
+  `(?:(?<hostImport>${IDENTIFIER_PATTERN})\\.(?<hostMember>${IDENTIFIER_PATTERN})|(?<directHost>${IDENTIFIER_PATTERN}))` +
+  "\\(\\k<ignoreSource>,[\\s\\S]{0,600}?,\\k<spawnAbort>\\.signal\\);" +
   // On macOS the current package forwards worktree-root readiness to the main
   // connection before returning the Git host table.
   `return"darwin"===process\\.platform&&null!=(?<mainConnection>${IDENTIFIER_PATTERN})&&` +
@@ -176,11 +180,12 @@ const CURRENT_GIT_ROUTE_PREFIX_PATTERN =
   // The current package exposes the ignore sources lazily and opts the repo
   // watcher into ignored-directory pruning; the Git ignore environment reader
   // is inlined by the current minifier.
-  "\\{git:\\{getWatchIgnoreSources:\\k<ignoreSource>\\?void 0:\\(\\)=>\\(\\{" +
+  "\\{stopGitSpawnsAndWait:async\\(\\)=>\\{\\k<spawnAbort>\\.abort\\(\\),await Promise\\.all\\(\\k<spawnSet>\\)\\}," +
+  "git:\\{getWatchIgnoreSources:\\k<ignoreSource>\\?void 0:\\(\\)=>\\(\\{" +
   `getEnvironment:async\\(\\)=>[\\s\\S]{1,2000}?,getWatchTargets:(?:${IDENTIFIER_PATTERN}\\.)?${IDENTIFIER_PATTERN},` +
   'pruneIgnoredDirectories:"darwin"===process\\.platform\\?"observed":"all"\\}\\),' +
   `createExecutionHost:(?<executionConfig>${IDENTIFIER_PATTERN})=>\\{` +
-  `if\\(\\k<executionConfig>\\.id===\\k<localHost>\\.id&&!(?:${IDENTIFIER_PATTERN}|\\(0,${IDENTIFIER_PATTERN}\\.${IDENTIFIER_PATTERN}\\))\\(\\k<executionConfig>\\)\\)` +
+  `if\\(\\k<executionConfig>\\.id===\\k<localHost>\\.id&&!${MEMBER_PATTERN}\\(\\k<executionConfig>\\)\\)` +
   "return \\k<localHost>;if\\(null==\\k<mainConnection>\\)throw Error\\(" +
   '"Git hosts require a main RPC connection"' +
   "\\);return new " +
