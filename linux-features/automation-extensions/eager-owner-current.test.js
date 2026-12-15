@@ -36,6 +36,24 @@ test("value exports stay linked across parenthesized rspack factories", () => {
   assert.equal(applyAutomationPluginEnablePatch(source), source);
 });
 
+test("current automation export follows a sibling function and feeds a direct catalog call", () => {
+  const toolOwner = owner.replace("Fy:M,VV:function", "Fy:M,K:function(e){return o.R(U[e])},VV:function");
+  const directAggregator = aggregate
+    .replace("tools=[(0,automation.VV)()]", 'tools=[...enabled?[automation.VV()]:[]]')
+    .replace("return(0,mapper.build)(", "return mapper.build(");
+  const source = eager(chunk(toolOwner, mapper, directAggregator));
+  assert.equal(matchesAutomationPluginEnableContract(source), true);
+  assert.equal(applyAutomationPluginEnablePatch(source), source);
+
+  for (const detached of [
+    directAggregator.replace("automation.VV()", "other.VV()"),
+    directAggregator.replace("mapper.build(", "other.build("),
+    directAggregator.replace("tools:tools,", "tools:otherTools,"),
+  ]) {
+    assert.equal(matchesAutomationPluginEnableContract(eager(chunk(toolOwner, mapper, detached))), false);
+  }
+});
+
 test("inline factory rejects detached exports, cache mismatches and duplicate owners",()=>{
   const cases=[
     chunk(owner.replace('VV:function','XX:function')),

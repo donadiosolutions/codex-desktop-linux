@@ -14,6 +14,23 @@ const fixtures = {
     'globalThis.make=hostId=>resume(null,hostId);',
 };
 
+const directCallFixtures = Object.fromEntries(Object.entries(fixtures).map(([id, source]) => [
+  id,
+  source.replace(/\(0,([\w.]+)\)\(/g, "$1("),
+]));
+
+for (const [id, source] of Object.entries(directCallFixtures)) {
+  test(`${id} matches 26.1212 Desktop MCP member calls`, () => {
+    const descriptor = descriptors.find(candidate => candidate.id === id);
+    assert.equal(descriptor.assetMatch(source), true);
+    const patched = descriptor.apply(source);
+    assert.notEqual(patched, source);
+    assert.equal(descriptor.assetMatch(patched), true);
+    assert.equal(descriptor.apply(patched), patched);
+    assert.equal(descriptor.assetMatch(source + "\n" + fixtures[id]), false);
+  });
+}
+
 for (const [id, source] of Object.entries(fixtures)) {
   test(`${id} requests sibling tools only for local Desktop MCP`, async () => {
     const descriptor = descriptors.find(candidate => candidate.id === id);

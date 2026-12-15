@@ -7,6 +7,7 @@ const path = require("node:path");
 const vm = require("node:vm");
 
 const fixture = require("./fixtures/current-pipe.json");
+const directCallFixture = require("./fixtures/upstream-26.1212.32238-pipe.json");
 const descriptors = require("./patch.js");
 
 function currentSource() {
@@ -67,4 +68,23 @@ test("inline plugin synchronization is named without changing the original call"
   assert.match(patched, /CODEX_APP_TOOLS_PIPE_PATH:process\.env\[ni\]/);
   assert.doesNotThrow(() => new vm.Script(patched));
   assert.throws(() => patch(source + `;async function another(options){await ${inline}(options)}`), /did not match/);
+});
+
+test("signed direct version check keeps both synchronization routes", () => {
+  const { pipeDeclaration, prepare, pipe, sync, callers } = directCallFixture;
+  const source = [pipeDeclaration, prepare, pipe,
+    `async function reconcile(e){await ${sync}({appServerConnection:e.getLocalAppServerConnection(),resourcesPath:e.resourcesPath})}`,
+    ...callers.map((call, index) => `async function caller${index}(){${call}}`),
+  ].join(";");
+  const patch = descriptors.find(({ id }) => id === "automation-plugin-pipe").apply;
+  const patched = patch(source);
+  assert.notEqual(patched, source);
+  assert.equal(patch(patched), patched);
+  assert.match(patched, /CODEX_APP_TOOLS_PIPE_PATH:process\.env\[n\$\]/);
+  assert.match(patched, /await codexLinuxSyncInstalledAutomationPlugin\(e\);\/\*codexLinuxSyncAutomationPluginBeforeResume\*\/if\(tI\.uF\(e\.appServerVersion,"pluginMcpConfigOverrides"\)\)return\{\}/);
+  assert.match(patched, /await codexLinuxSyncInstalledAutomationPlugin\(\{appServerConnection:e\.getLocalAppServerConnection\(\),resourcesPath:e\.resourcesPath\}\)/);
+  assert.match(patched, /appServerConnection:s\}\)/);
+  assert.match(patched, /appServerConnection:i\}\)/);
+  assert.doesNotThrow(() => new vm.Script(patched));
+  assert.throws(() => patch(source.replace("tI.uF(", "tI?.uF(")), /synchronization patch did not match/);
 });

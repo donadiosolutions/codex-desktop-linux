@@ -146,3 +146,50 @@ test("signed 26.1209 view keeps the snapshot and respects local migration and na
   assert.deepEqual(reads, ["existing", "unknown"]);
   assert.equal(applyObservableAutomationViewPatch(patched), patched);
 });
+
+test("signed 26.1212 view preserves the direct formatter and native lease", async () => {
+  const { host } = require("./fixtures/upstream-26.1212-view.json");
+  const patched = applyObservableAutomationViewPatch(host);
+  assert.equal(applyObservableAutomationViewPatch(patched), patched);
+  const reads = [];
+  const item = { kind: "cron", name: "Report", prompt: "Compile", rrule: "FREQ=DAILY", status: "ACTIVE" };
+  const deletion = { item, status: "deleted", success: true };
+  const context = vm.createContext({
+    nD: { _: { automations: { async getAutomation(id) { reads.push(id); return id === "existing" ? item : null; } } } },
+    err: {
+      y: { safeParse: data => ({ success: true, data }) },
+      K: reason => ({ success: false, reason }),
+      w: input => ({ success: true, input }),
+    },
+  });
+  const Host = vm.runInContext(patched + ";AutomationHost", context);
+  const service = new Host();
+  const request = (id, mode = "view", hostId = "local") => ({ hostId, argumentsValue: { mode, id } });
+  const found = await service.executeUpdateTool(request("existing"));
+  assert.deepEqual(JSON.parse(found.response.contentItems[1].text).snapshot, item);
+  let checks = 0;
+  const absent = await service.executeNativeUpdateTool(request("unknown"), { assertCurrent() { checks++; } });
+  assert.equal(checks, 2);
+  assert.equal(JSON.parse(absent.response.contentItems[1].text).viewStatus, "not_found");
+  assert.equal((await service.executeUpdateTool(request("existing", "view", "remote"))).response.reason, "unsupportedHost");
+
+  service.delete = async () => deletion;
+  const deleted = await service.executeUpdateTool(request("existing", "delete"));
+  assert.equal(deleted.response.input.deletion, deletion);
+  assert.equal(deleted.mutation.status, deletion.status);
+  for (const [owner, reason] of [[null, "syncPending"], ["owner", "syncComplete"]]) {
+    service.habitatAutomationsService = { isLocalMigrationActive: () => true, getMigrationOwner: () => owner };
+    assert.equal((await service.executeUpdateTool(request("existing"))).response.reason, reason);
+    const lease = { assertCurrent() {} };
+    assert.equal((await service.executeNativeUpdateTool(request("existing"), lease)).response.reason, reason);
+  }
+  assert.deepEqual(reads, ["existing", "unknown"]);
+  for (const invalid of [
+    host.replace('err.w({mode:r.mode,item:t})', 'other.w({mode:r.mode,item:t})'),
+    host.replace('deletion:r}', 'deletion:other}'),
+    host.replace('?"syncComplete":"syncPending"', '?"syncPending":"syncComplete"'),
+  ]) {
+    assert.notEqual(invalid, host);
+    assert.equal(matchesObservableAutomationViewContract(invalid), false);
+  }
+});

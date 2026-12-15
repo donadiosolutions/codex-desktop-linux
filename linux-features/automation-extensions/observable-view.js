@@ -1,8 +1,9 @@
 "use strict";
 
-const { findMatchingBrace } = require("../../scripts/patches/lib/minified-js.js");
+const { escapeRegExp, findMatchingBrace } = require("../../scripts/patches/lib/minified-js.js");
 
 const IDENT = "[A-Za-z_$][\\w$]*";
+const MEMBER = `${IDENT}\\.${IDENT}`;
 const OBSERVABLE_AUTOMATION_VIEW_MARKER = "codexLinuxObservableAutomationView";
 
 const AUTOMATION_OUTPUT_HELPER = new RegExp(
@@ -13,7 +14,9 @@ const AUTOMATION_OUTPUT_HELPER = new RegExp(
   String.raw`\.\.\.null==\2\?\[\]:\[\{type:"inputText",text:JSON\.stringify\(\2\)\}\]\],success:!0\}\}`, "gu",
 );
 const CURRENT_DELETE_HANDLER = new RegExp(
-  `if\\("delete"===(${IDENT})\\.mode\\)\\{let (${IDENT})=\\1\\.id\\?\\?"";try\\{let\\{item:(${IDENT}),status:(${IDENT}),success:(${IDENT})\\}=await (${IDENT})\\.delete\\(\\{id:\\2\\}\\);`, "gu",
+  `if\\("delete"===(?<argument>${IDENT})\\.mode\\)\\{let (?<id>${IDENT})=\\k<argument>\\.id\\?\\?"";try\\{let` +
+  `(?:\\{item:${IDENT},status:${IDENT},success:${IDENT}\\}| (?<deletion>${IDENT}))` +
+  `=await (?<host>${IDENT})\\.delete\\(\\{id:\\k<id>\\}\\);`, "gu",
 );
 const CURRENT_PRIVATE_STORE_DELETE_METHOD = new RegExp(
   `async delete\\(\\{id:(${IDENT})\\}\\)\\{return this\\.#(${IDENT})\\(\\1,null\\)\\}` +
@@ -101,15 +104,22 @@ function enclosingClass(source, index) {
 // The signed host rejects migrated writes before invoking the shared handler.
 const MIGRATION_MESSAGE = String.raw`(?:"Local automation changes must use the Automations app after migration consent\."|null!=this\.habitatAutomationsService\.getMigrationOwner\(\)\?"No change was saved\. Sync is complete\.[^"]*":"No change was saved\. Sync hasn[^"]*")`;
 
+const MIGRATION_CHECK = String.raw`this\.habitatAutomationsService\?\.isLocalMigrationActive\(\)\?`;
+const inlineErrorResponse = text =>
+  String.raw`Promise\.resolve\(\{response:\{success:!1,contentItems:\[\{type:"inputText",text:${text}\}\]\}\}\):`;
+const LOCAL_UPDATE_GUARDS =
+  `(?:${inlineErrorResponse(String.raw`"Automations are only supported for local threads\."`)}` +
+  `${MIGRATION_CHECK}${inlineErrorResponse(MIGRATION_MESSAGE)}|` +
+  `Promise\\.resolve\\(\\{response:(?<guardFormatter>${MEMBER})\\("unsupportedHost"\\)\\}\\):` +
+  `${MIGRATION_CHECK}Promise\\.resolve\\(\\{response:\\k<guardFormatter>\\(` +
+  String.raw`null!=this\.habitatAutomationsService\.getMigrationOwner\(\)\?"syncComplete":"syncPending"\)\}\):)`;
+
 function classDelegatesToHandler(classContract, handlerName) {
-  const escapedHandlerName = handlerName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const currentDelegation = new RegExp(
     `executeUpdateTool\\((${IDENT})\\)\\{return this\\.#(${IDENT})\\(\\1,this\\)\\}` +
     `[\\s\\S]*?#\\2\\((${IDENT}),(${IDENT})\\)\\{return(?: \\3\\.hostId!==${IDENT}\\.${IDENT}|"local"!==\\3\\.hostId)\\?` +
-    `Promise\\.resolve\\(\\{response:\\{success:!1,contentItems:\\[\\{type:"inputText",text:"Automations are only supported for local threads\\."\\}\\]\\}\\}\\):` +
-    `this\\.habitatAutomationsService\\?\\.isLocalMigrationActive\\(\\)\\?` +
-    `Promise\\.resolve\\(\\{response:\\{success:!1,contentItems:\\[\\{type:"inputText",text:${MIGRATION_MESSAGE}\\}\\]\\}\\}\\):` +
-    `${escapedHandlerName}\\(\\4,\\3,`, "u",
+    LOCAL_UPDATE_GUARDS +
+    `${escapeRegExp(handlerName)}\\(\\4,\\3(?:,|\\))`, "u",
   );
   return currentDelegation.test(classContract.source);
 }
@@ -153,12 +163,18 @@ const IMPORTED_VIEW_FORMATTER = '(value=>({contentItems:[{type:"inputText",text:
 
 function importedFormatterContract(handler) {
   const calls = [...handler.source.matchAll(new RegExp(
-    `return\\{response:\\(0,(${IDENT}\\.${IDENT})\\)\\(\\)\\}`, "gu",
+    `return\\{response:(\\(0,${MEMBER}\\)|${MEMBER})\\(\\)\\}`, "gu",
   ))];
   if (calls.length !== 1) return false;
-  const formatter = `(0,${calls[0][1]})`;
-  return handler.source.includes(`${formatter}({automationId:`) &&
-    handler.source.includes(`${formatter}({mode:`);
+  const formatter = calls[0][1];
+  const deleteBranches = [...handler.source.matchAll(CURRENT_DELETE_HANDLER)];
+  const writeCall = new RegExp(`${escapeRegExp(formatter)}\\(\\{mode:${IDENT}\\.mode,item:${IDENT}\\}\\)`, "u");
+  if (deleteBranches.length !== 1 || !writeCall.test(handler.source)) return false;
+  const { id, deletion } = deleteBranches[0].groups;
+  return deletion == null
+    ? handler.source.includes(`${formatter}({automationId:${id},mode:"delete",`)
+    : handler.source.includes(`${formatter}({mode:"delete",id:${id},deletion:${deletion}}),` +
+      `mutation:{mode:"delete",id:${id},item:${deletion}.item,status:${deletion}.status}`);
 }
 
 function currentAutomationViewContract(source) {
@@ -173,7 +189,7 @@ function currentAutomationViewContract(source) {
   if (output?.groups.view != null) return null;
   const handlerMatch = handlerMatches[0];
   const handler = enclosingHandler(source, handlerMatch.index);
-  if (handler == null || handler.host !== handlerMatch[6]) return null;
+  if (handler == null || handler.host !== handlerMatch.groups.host) return null;
   if (output ? !handler.source.includes(`return{response:${output[1]}()}`) : !importedFormatterContract(handler)) return null;
   const linkedStore = linkedStoreContract(source, storeMatches, handler.name);
   if (linkedStore == null) return null;
@@ -236,8 +252,7 @@ function nameInlineViewHandler(source) {
   const text = source.slice(start, end + 1), name = "codexLinuxInlineAutomationUpdate";
   // Extract only the handler behind the unchanged local-host and migration guards.
   const prefix = source.slice(owner.open, start);
-  if (!prefix.endsWith(":") || !prefix.includes("isLocalMigrationActive()?") ||
-      !new RegExp(MIGRATION_MESSAGE, "u").test(prefix)) return source;
+  if (!new RegExp(`${LOCAL_UPDATE_GUARDS}$`, "u").test(prefix)) return source;
   const declaration = text.replace("async function(", `async function ${name}(`);
   const classStart = source.lastIndexOf(`class ${owner.name}`, owner.open);
   return source.slice(0, classStart) + declaration + source.slice(classStart, start) + name + source.slice(end + 1);
@@ -265,8 +280,7 @@ function applyObservableAutomationViewPatch(source) {
     source = source.replace(contract.output[0], () => replacement);
   }
 
-  const argumentValue = contract.handler[1];
-  const host = contract.handler[6];
+  const { argument: argumentValue, host } = contract.handler.groups;
   const viewBranch = observableViewBranch(argumentValue, host, outputFunction);
 
   const store = contract.linkedStore.store;

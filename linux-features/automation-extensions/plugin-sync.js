@@ -3,7 +3,8 @@
 const { findMatchingBrace } = require("../../scripts/patches/lib/minified-js.js");
 const IDENT = "[A-Za-z_$][\\w$]*";
 const MARKER = "codexLinuxSyncAutomationPluginBeforeResume";
-const VERSION_CHECK = `\\(0,${IDENT}\\.${IDENT}\\)\\(\\2\\.appServerVersion,"pluginMcpConfigOverrides"\\)`;
+const MEMBER = `${IDENT}\\.${IDENT}`;
+const VERSION_CHECK = `(?:\\(0,${MEMBER}\\)|${MEMBER})\\(\\2\\.appServerVersion,"pluginMcpConfigOverrides"\\)`;
 const PREPARE = new RegExp(
   `async function (${IDENT})\\((${IDENT})\\)\\{if\\("local"!==\\2\\.hostConfig\\.kind\\|\\|(${VERSION_CHECK})\\)return\\{\\};` +
     `let (${IDENT})=await (${IDENT})\\(`, "gu",

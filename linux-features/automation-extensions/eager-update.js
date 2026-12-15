@@ -123,6 +123,10 @@ function matchesAutomationPluginEnableContract(source) {
     matchesCurrentAutomationToolOwner(source);
 }
 
+function memberCall(member) {
+  return `(?:\\(0,${member}\\)|(?<![\\w$.])${member})\\(`;
+}
+
 function matchesCurrentAutomationToolOwner(source) {
   if (!source.includes("__webpack_modules__") || !source.includes("automation_update") || count(source, EAGER) !== 1) return false;
   const factories = rspackFactories(source).map(factory => ({
@@ -140,11 +144,13 @@ function matchesCurrentAutomationToolOwner(source) {
         `(${IDENT}):\\(\\)=>${escapeRegExp(toolFunction)}(?:,|$)`, "gu"))]);
       return exported.length === 1 ? [{ ...factory, nameVariable, toolFunction, exportName: exported[0][1] }] : [];
     });
-    // Current SWC emits the cached tool factory directly into the value export
-    // map. Follow that export, its cache return, and the declared tool name.
+    // SWC can place an ordinary function export before the cached tool
+    // factory in the value map. Match complete sibling entries.
+    const siblingExport = `(?:${IDENT}:${IDENT},|${IDENT}:function\\(${IDENT}\\)\\{return ` +
+      `${IDENT}\\.${IDENT}\\(${IDENT}\\[${IDENT}\\]\\)\\},)`;
     const inlinePattern = new RegExp(
       `${escapeRegExp(factory.require)}\\.d\\(${escapeRegExp(factory.exports)},\\{\\},\\{` +
-      `(?:${IDENT}:${IDENT},)*(${IDENT}):function\\(\\)\\{return null==(${IDENT})&&\\(\\2=\\{name:(${IDENT}),`, "gu");
+      `${siblingExport}*(${IDENT}):function\\(\\)\\{return null==(${IDENT})&&\\(\\2=\\{name:(${IDENT}),`, "gu");
     const inline = [...factory.body.matchAll(inlinePattern)].flatMap(match => {
       const [, exportName, cache, nameVariable] = match;
       const names = [...factory.body.matchAll(new RegExp(
@@ -178,16 +184,19 @@ function matchesCurrentAutomationToolOwner(source) {
     const escapedToolAlias = escapeRegExp(toolAlias);
     const escapedMapperAlias = escapeRegExp(mapperAlias);
     const escapedExport = escapeRegExp(owner.exportName);
-    const hasToolReference = new RegExp(`\\(0,${escapedToolAlias}\\.${escapedExport}\\)\\(\\)`).test(body);
-    const hasMappedCatalog = new RegExp(`\\(0,${escapedMapperAlias}\\.[A-Za-z_$][\\w$]*\\)\\(\\{tools:[^}]*eagerToolNames:[^}]*\\}\\)`).test(body);
-    const toolPosition = body.indexOf(`(0,${toolAlias}.${owner.exportName})()`);
-    const mapperPosition = body.indexOf(`(0,${mapperAlias}.`);
-    const mapperCall = new RegExp(`\\(0,${escapedMapperAlias}\\.([A-Za-z_$][\\w$]*)\\)\\(\\{tools:(${IDENT}),`).exec(body.slice(mapperPosition));
-    const toolListBinding = mapperCall?.[2] ?? null;
-    const listStart = toolListBinding == null ? -1 : body.lastIndexOf(`${toolListBinding}=`, mapperPosition);
-    const listPassed = mapperCall != null && listStart >= 0 && toolPosition > listStart &&
-      mapperPosition - listStart < 30_000 && body.slice(listStart, mapperPosition).includes(`(0,${toolAlias}.${owner.exportName})()`);
-    return hasToolReference && hasMappedCatalog && listPassed && count(mapperFactories[0].body, EAGER) === 1;
+    const toolMember = `${escapedToolAlias}\\.${escapedExport}`;
+    const catalogMember = `${escapedMapperAlias}\\.${IDENT}`;
+    const toolCall = new RegExp(`${memberCall(toolMember)}\\)`, "u");
+    const catalogCall = new RegExp(`${memberCall(catalogMember)}\\{tools:(${IDENT}),eagerToolNames:`, "gu");
+    const calls = [...body.matchAll(catalogCall)];
+    if (calls.length !== 1) return false;
+    const [catalog] = calls;
+    const prefix = body.slice(Math.max(0, catalog.index - 30_000), catalog.index);
+    const listBinding = escapeRegExp(catalog[1]);
+    const assignments = [...prefix.matchAll(new RegExp(`(?:\\b(?:let|var|const) |,)${listBinding}=`, "gu"))];
+    const assignment = assignments.at(-1);
+    return assignment != null && toolCall.test(prefix.slice(assignment.index)) &&
+      count(mapperFactories[0].body, EAGER) === 1;
   });
 }
 

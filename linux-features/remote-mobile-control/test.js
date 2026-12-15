@@ -2543,6 +2543,7 @@ test("Linux remote terminal status recovery treats stale waiting input as idle",
     waitingStale: status({ threadRuntimeStatus: active(["waitingOnUserInput"]), hasUserInputRequest: false }),
     waitingWithRequest: status({ threadRuntimeStatus: active(["waitingOnUserInput"]), hasUserInputRequest: true }),
     waitingWithoutWiredRequest: status({ threadRuntimeStatus: active(["waitingOnUserInput"]) }),
+    waitingOnApproval: status({ threadRuntimeStatus: active(["waitingOnApproval"]), hasUserInputRequest: false }),
     unknownShape: status({ threadRuntimeStatus: active() }),
     systemError: status({ threadRuntimeStatus: { type: "systemError" } }),
     turnError: status({ latestTurnHasSystemError: true, threadRuntimeStatus: { type: "idle" } }),
@@ -2554,6 +2555,7 @@ test("Linux remote terminal status recovery treats stale waiting input as idle",
     waitingStale: "idle",
     waitingWithRequest: "loading",
     waitingWithoutWiredRequest: "loading",
+    waitingOnApproval: "loading",
     unknownShape: "loading",
     systemError: "error",
     turnError: "error",
@@ -3988,6 +3990,7 @@ test(
       if (descriptor.assetMatch != null) names = names.filter((name) => descriptor.assetMatch(read(name), name, {}));
       assert.ok(names.length > 0, descriptor.id);
       if (descriptor.assetMatch != null && descriptor.matchPolicy !== "all") assert.equal(names.length, 1, descriptor.id);
+      if (descriptor.id === "linux-remote-terminal-status-recovery") assert.equal(names.length, 1, descriptor.id);
       for (const name of names) {
         const source = read(name);
         const result = captureWarns(() => descriptor.apply(source, {}));
