@@ -55,6 +55,26 @@ function trustedServicesConstant(chunks, exportName) {
   return values[0][1];
 }
 
+function browserAccessModule(source, index, alias, chunks) {
+  const factory = [...source.slice(0, index).matchAll(new RegExp(
+    `[,{]\\d+\\(${IDENT},${IDENT},(${IDENT})\\)\\{"use strict";`, "g",
+  ))].at(-1);
+  assert(factory, "Expected the rspack factory owning the resume call");
+  const open = factory.index + factory[0].lastIndexOf("{");
+  assert(findMatchingBrace(source, open) > index);
+  const imported = only(source.slice(open, index), new RegExp(
+    `\\b${escapeRegExp(alias)}=${escapeRegExp(factory[1])}\\((\\d+)\\)`, "g",
+  ));
+  const definitions = chunks.flatMap(({ source: chunk }) => [...chunk.matchAll(new RegExp(
+    `[,{]${imported[1]}\\(${IDENT},${IDENT},${IDENT}\\)\\{`, "g",
+  ))].map(match => ({ chunk, open: match.index + match[0].length - 1 })));
+  assert.equal(definitions.length, 1, "Expected one browser access module factory");
+  const [{ chunk, open: moduleOpen }] = definitions;
+  const close = findMatchingBrace(chunk, moduleOpen);
+  assert(close > moduleOpen);
+  return chunk.slice(moduleOpen, close + 1);
+}
+
 // Run the actual packaged helper and per-thread override function with inert
 // external dependencies. No Electron, app-server, profile, or network is used.
 function resumeHarness(source, trustedServicesKey, chunks) {
@@ -74,7 +94,7 @@ function resumeHarness(source, trustedServicesKey, chunks) {
     "g",
   ));
   const features = only(resumeSource, new RegExp(
-    `(${IDENT})=${local[1]}\\?\\(0,(${IDENT})\\.(${IDENT})\\)\\(\\):${IDENT}\\.desktopFeatureAvailability`,
+    `(${IDENT})=${local[1]}\\?(${IDENT})\\.(${IDENT})\\(\\):${IDENT}\\.desktopFeatureAvailability`,
     "g",
   ));
   const posture = only(resumeSource, new RegExp(
@@ -104,12 +124,12 @@ function resumeHarness(source, trustedServicesKey, chunks) {
   const accessKeys = only(resumeSource, new RegExp(
     `Object\\.assign\\(${IDENT}\\.env,\\{\\[${IDENT}\\.(${IDENT})\\]:${IDENT},` +
     `\\[${IDENT}\\.(${IDENT})\\]:${IDENT}\\(\\)\\.env\\[${IDENT}\\]\\?\\?"",\\[${IDENT}\\.(${IDENT})\\]:`, "g"));
+  const accessModule = browserAccessModule(source, call.index, env[1], chunks);
   const accessConstants = new Map(accessKeys.slice(1).map(key => {
-    const exports = chunks.flatMap(({ source }) => [...source.matchAll(new RegExp(
-      `[,{]${escapeRegExp(key)}:\\(\\)=>(${IDENT})[,}]`, "g"))].map(match => ({ source, binding: match[1] })));
-    assert.equal(exports.length, 1);
-    const value = only(exports[0].source, new RegExp(
-      `(?:let |,)${escapeRegExp(exports[0].binding)}="(BROWSER_USE_ACCESS_[A-Z_]+)"`, "g"));
+    const exported = only(accessModule, new RegExp(
+      `[,{]${escapeRegExp(key)}:\\(\\)=>(${IDENT})[,}]`, "g"));
+    const value = only(accessModule, new RegExp(
+      `(?:let |,)${escapeRegExp(exported[1])}="(BROWSER_USE_ACCESS_[A-Z_]+)"`, "g"));
     return [key, value[1]];
   }));
   const fallback = only(resumeSource, new RegExp(`:\\{\\.\\.\\.${IDENT},\\.\\.\\.(${IDENT})\\}\\}$`, "g"));
