@@ -172,6 +172,10 @@ pub struct AbsPointer {
     device: Box<dyn PointerEvents>,
     geometry: AbsPointerGeometry,
     placement: Option<CapturePlacement>,
+    /// The device's last `ABS_X`/`ABS_Y` values, as the kernel holds them,
+    /// or `None` after a failed write, when they are unknown. A new device
+    /// starts at the axes' initial value, 0.
+    last_emitted: Option<(i32, i32)>,
 }
 
 impl AbsPointer {
@@ -245,6 +249,7 @@ impl AbsPointer {
             device: Box::new(device),
             geometry,
             placement,
+            last_emitted: Some((0, 0)),
         })
     }
 
@@ -259,6 +264,7 @@ impl AbsPointer {
             device: Box::new(device),
             geometry: AbsPointerGeometry::from_dimensions(width, height),
             placement: None,
+            last_emitted: Some((0, 0)),
         }
     }
 
@@ -274,6 +280,7 @@ impl AbsPointer {
             device: Box::new(device),
             geometry: AbsPointerGeometry::from_dimensions(width, height),
             placement: Some(placement),
+            last_emitted: Some((0, 0)),
         }
     }
 
@@ -291,31 +298,51 @@ impl AbsPointer {
     /// Move the pointer to capture-pixel coordinates `(x, y)` and report
     /// both the requested point and the values emitted after edge clamping.
     pub(crate) fn move_to(&mut self, x: i32, y: i32) -> Result<PointerLanding> {
-        let landing = self.geometry.landing_for(x, y);
-        self.emit_motion_frames(motion_frames(
-            x,
-            y,
-            self.geometry.max_x,
-            self.geometry.max_y,
-        ))?;
-        Ok(landing)
+        self.move_with(x, y, Repeat::MoveOffFirst)
     }
 
-    fn emit_motion_frames(&mut self, frames: [(i32, i32); 2]) -> Result<()> {
-        // Keep the landing in capture pixels and offset only the device frames.
+    fn move_with(&mut self, x: i32, y: i32, repeat: Repeat) -> Result<PointerLanding> {
+        let landing = self.geometry.landing_for(x, y);
+        // The landing stays in capture pixels; only the device events carry
+        // the capture's offset inside the layout.
         let (offset_x, offset_y) = self
             .placement
             .map_or((0, 0), |placement| (placement.offset_x, placement.offset_y));
-        for (x, y) in frames {
-            let (x, y) = (x + offset_x, y + offset_y);
-            self.device
-                .emit(&[
-                    InputEvent::new_now(EventType::ABSOLUTE.0, AbsoluteAxisCode::ABS_X.0, x),
-                    InputEvent::new_now(EventType::ABSOLUTE.0, AbsoluteAxisCode::ABS_Y.0, y),
-                ])
-                .context("failed to emit absolute motion")?;
+        let target = (landing.emitted.0 + offset_x, landing.emitted.1 + offset_y);
+        // The kernel drops an absolute event that repeats the axis's last
+        // value (input_handle_abs_event). When both axes repeat, the frame
+        // carries no motion, so the pointer stays wherever another device
+        // left it. Move one unit off first, in a frame of its own. A frame
+        // with one changed axis does move the pointer, to both axes' values.
+        if self.last_emitted.is_none_or(|last| last == target) {
+            match repeat {
+                Repeat::MoveOffFirst => {
+                    let (x, y) = target;
+                    if self.geometry.max_x > 0 {
+                        self.emit_position((if x > offset_x { x - 1 } else { x + 1 }, y))?;
+                    } else if self.geometry.max_y > 0 {
+                        self.emit_position((x, if y > offset_y { y - 1 } else { y + 1 }))?;
+                    }
+                }
+                // A drag step that repeats the last one changes nothing.
+                Repeat::Skip if self.last_emitted.is_some() => return Ok(landing),
+                Repeat::Skip => {}
+            }
         }
-        Ok(())
+        self.emit_position(target)?;
+        Ok(landing)
+    }
+
+    /// One motion frame at device coordinates `(x, y)`, with its own
+    /// `SYN_REPORT`.
+    fn emit_position(&mut self, (x, y): (i32, i32)) -> Result<()> {
+        let result = self.device.emit(&[
+            InputEvent::new_now(EventType::ABSOLUTE.0, AbsoluteAxisCode::ABS_X.0, x),
+            InputEvent::new_now(EventType::ABSOLUTE.0, AbsoluteAxisCode::ABS_Y.0, y),
+        ]);
+        // A failed write may have reached the device in part.
+        self.last_emitted = result.is_ok().then_some((x, y));
+        result.context("failed to emit absolute motion")
     }
 
     /// Optionally move to a target, then emit native Linux wheel deltas.
@@ -326,19 +353,19 @@ impl AbsPointer {
         dx: i32,
         dy: i32,
     ) -> Result<Option<PointerLanding>> {
-        let plan = scroll_plan(target, dx, dy, self.geometry.max_x, self.geometry.max_y);
-        if let Some(frames) = plan.motion {
-            self.emit_motion_frames(frames)?;
+        let landing = target.map(|(x, y)| self.move_to(x, y)).transpose()?;
+        if landing.is_some() {
             // The blocking input worker keeps the compositor's move-to-wheel
             // settle delay under the same cancellation-safe input guard.
             sleep(Duration::from_millis(35));
         }
-        if !plan.wheel.is_empty() {
+        let wheel = wheel_events(dx, dy);
+        if !wheel.is_empty() {
             self.device
-                .emit(&plan.wheel)
+                .emit(&wheel)
                 .context("failed to emit absolute pointer wheel motion")?;
         }
-        Ok(target.map(|(x, y)| self.geometry.landing_for(x, y)))
+        Ok(landing)
     }
 
     /// Return the `/dev/input/eventN` node used by Mutter to recognize this
@@ -386,8 +413,10 @@ impl AbsPointer {
             return Err(self.release_after_error(code, error));
         }
         sleep(Duration::from_millis(40));
+        // Steps follow the motion that pressed the button, so a step that
+        // repeats the last one has nothing to move.
         for (x, y) in crate::pointer_path::drag_points(start, end) {
-            if let Err(error) = self.move_to(x, y) {
+            if let Err(error) = self.move_with(x, y, Repeat::Skip) {
                 return Err(self.release_after_error(code, error));
             }
             sleep(crate::pointer_path::DRAG_STEP_DELAY);
@@ -427,27 +456,6 @@ impl AbsPointer {
     }
 }
 
-fn motion_frames(x: i32, y: i32, width: i32, height: i32) -> [(i32, i32); 2] {
-    let max_x = width.max(0);
-    let max_y = height.max(0);
-    let target = (x.clamp(0, max_x), y.clamp(0, max_y));
-    // uinput tracks the last ABS value and can suppress a repeated coordinate
-    // after another physical device moved the compositor cursor.
-    let neighbor = |value: i32, max: i32| {
-        if max == 0 {
-            0
-        } else if value < max {
-            value + 1
-        } else {
-            value - 1
-        }
-    };
-    [
-        (neighbor(target.0, max_x), neighbor(target.1, max_y)),
-        target,
-    ]
-}
-
 fn wheel_events(dx: i32, dy: i32) -> Vec<InputEvent> {
     let mut events = Vec::with_capacity(2);
     if dy != 0 {
@@ -467,22 +475,14 @@ fn wheel_events(dx: i32, dy: i32) -> Vec<InputEvent> {
     events
 }
 
-struct ScrollPlan {
-    motion: Option<[(i32, i32); 2]>,
-    wheel: Vec<InputEvent>,
-}
-
-fn scroll_plan(
-    target: Option<(i32, i32)>,
-    dx: i32,
-    dy: i32,
-    width: i32,
-    height: i32,
-) -> ScrollPlan {
-    ScrollPlan {
-        motion: target.map(|(x, y)| motion_frames(x, y, width, height)),
-        wheel: wheel_events(dx, dy),
-    }
+/// What a move does when it repeats the device's last position.
+#[derive(Clone, Copy)]
+enum Repeat {
+    /// Go one unit off in a frame of its own, then to the target, so the
+    /// pointer comes back from wherever another device left it.
+    MoveOffFirst,
+    /// Send nothing: the pointer is already there from this device.
+    Skip,
 }
 
 /// Pointer buttons we can synthesize.
@@ -513,38 +513,9 @@ impl PointerButton {
 }
 
 #[cfg(test)]
-mod local_motion_tests {
-    use super::{motion_frames, scroll_plan, wheel_events};
+mod wheel_tests {
+    use super::wheel_events;
     use evdev::{EventType, RelativeAxisCode};
-
-    #[test]
-    fn repeated_motion_reasserts_both_axes_with_an_in_bounds_detour() {
-        for (width, height, target) in [
-            (1920, 1080, (0, 0)),
-            (1920, 1080, (1920, 1080)),
-            (1920, 1080, (-20, 5000)),
-            (1, 1, (0, 0)),
-            (1, 1, (1, 1)),
-        ] {
-            let max_x = width.max(1) - 1;
-            let max_y = height.max(1) - 1;
-            let frames = motion_frames(target.0, target.1, max_x, max_y);
-            if max_x > 0 {
-                assert_ne!(frames[0].0, frames[1].0, "x must change across SYN frames");
-            }
-            if max_y > 0 {
-                assert_ne!(frames[0].1, frames[1].1, "y must change across SYN frames");
-            }
-            for (x, y) in frames {
-                assert!((0..=max_x).contains(&x));
-                assert!((0..=max_y).contains(&y));
-            }
-            assert_eq!(
-                frames[1],
-                (target.0.clamp(0, max_x), target.1.clamp(0, max_y))
-            );
-        }
-    }
 
     #[test]
     fn wheel_events_use_native_axes_and_skip_zero_deltas() {
@@ -560,27 +531,13 @@ mod local_motion_tests {
         assert_eq!(horizontal[0].value(), -5);
         assert!(wheel_events(0, 0).is_empty());
     }
-
-    #[test]
-    fn untargeted_scroll_plan_emits_wheel_without_absolute_motion() {
-        let plan = scroll_plan(None, 0, 5, 1920, 1080);
-        assert!(plan.motion.is_none());
-        assert_eq!(plan.wheel.len(), 1);
-        assert_eq!(plan.wheel[0].event_type(), EventType::RELATIVE);
-        assert_eq!(plan.wheel[0].code(), RelativeAxisCode::REL_WHEEL.0);
-        assert_eq!(plan.wheel[0].value(), 5);
-
-        let targeted = scroll_plan(Some((20, 30)), 0, 5, 1920, 1080);
-        assert!(targeted.motion.is_some());
-        assert_eq!(targeted.wheel.len(), 1);
-    }
 }
 
 #[cfg(test)]
 pub(crate) mod tests {
     use super::{
-        AbsPointer, AbsPointerGeometry, CapturePlacement, EventType, InputEvent, KeyCode,
-        PointerButton, PointerEvents, PointerLanding, RelativeAxisCode,
+        AbsPointer, AbsPointerGeometry, AbsoluteAxisCode, CapturePlacement, EventType, InputEvent,
+        KeyCode, PointerButton, PointerEvents, PointerLanding, RelativeAxisCode,
     };
 
     #[test]
@@ -638,11 +595,16 @@ pub(crate) mod tests {
         }
     }
 
+    /// The `(type, code, value)` events of one emit call.
+    type Frame = Vec<(u16, u16, i32)>;
+
     /// Records every event and fails the emit calls whose 0-based index is in
     /// `fail_calls`, the way a uinput write can fail midway through a click.
     #[derive(Clone, Default)]
     pub(crate) struct RecordedEvents {
         events: std::sync::Arc<std::sync::Mutex<Vec<(u16, u16, i32)>>>,
+        /// One entry per emit call: the events of one `SYN_REPORT` frame.
+        frames: std::sync::Arc<std::sync::Mutex<Vec<Frame>>>,
         calls: std::sync::Arc<std::sync::atomic::AtomicUsize>,
         fail_calls: Vec<usize>,
     }
@@ -666,6 +628,25 @@ pub(crate) mod tests {
                 .collect()
         }
 
+        /// The `(ABS_X, ABS_Y)` of each motion frame seen so far.
+        fn motion_frames(&self) -> Vec<(i32, i32)> {
+            let (x, y) = (AbsoluteAxisCode::ABS_X.0, AbsoluteAxisCode::ABS_Y.0);
+            self.frames
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|frame| {
+                    frame
+                        .iter()
+                        .all(|(kind, ..)| *kind == EventType::ABSOLUTE.0)
+                })
+                .map(|frame| match frame[..] {
+                    [(_, cx, vx), (_, cy, vy)] if cx == x && cy == y => (vx, vy),
+                    _ => panic!("a motion frame carries ABS_X then ABS_Y: {frame:?}"),
+                })
+                .collect()
+        }
+
         /// Every event seen so far, as `(type, code, value)`.
         pub(crate) fn all_events(&self) -> Vec<(u16, u16, i32)> {
             self.events.lock().unwrap().clone()
@@ -686,11 +667,12 @@ pub(crate) mod tests {
     impl PointerEvents for RecordedEvents {
         fn emit(&mut self, events: &[InputEvent]) -> std::io::Result<()> {
             let call = self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            self.events.lock().unwrap().extend(
-                events
-                    .iter()
-                    .map(|event| (event.event_type().0, event.code(), event.value())),
-            );
+            let frame: Vec<_> = events
+                .iter()
+                .map(|event| (event.event_type().0, event.code(), event.value()))
+                .collect();
+            self.events.lock().unwrap().extend(frame.iter().copied());
+            self.frames.lock().unwrap().push(frame);
             if self.fail_calls.contains(&call) {
                 return Err(std::io::Error::other("uinput write failed"));
             }
@@ -729,11 +711,11 @@ pub(crate) mod tests {
             })
         );
         let recorded = events.events.lock().unwrap();
-        assert_eq!(recorded.len(), 5);
-        assert_eq!(recorded[2].2, 99);
-        assert_eq!(recorded[3].2, 0);
+        assert_eq!(recorded.len(), 3);
+        assert_eq!(recorded[0].2, 99);
+        assert_eq!(recorded[1].2, 0);
         assert_eq!(
-            recorded[4],
+            recorded[2],
             (
                 EventType::RELATIVE.0,
                 super::RelativeAxisCode::REL_HWHEEL.0,
@@ -764,14 +746,110 @@ pub(crate) mod tests {
             .filter(|(kind, _, _)| *kind == EventType::ABSOLUTE.0)
             .map(|(_, _, value)| value)
             .collect::<Vec<_>>();
-        assert_eq!(motion, [101, 2123, 100, 2122]);
+        assert_eq!(motion, [100, 2122]);
+    }
+
+    /// The kernel drops an absolute event that repeats the axis's last
+    /// value, so a second click at the same point sent no motion and pressed
+    /// wherever the physical mouse had moved the pointer (#569). The repeat
+    /// goes one unit off in a frame of its own, then back to the target,
+    /// before the press.
+    #[test]
+    fn a_repeated_click_moves_off_and_back_before_the_press() {
+        let events = RecordedEvents::default();
+        let mut pointer = AbsPointer::with_events(events.clone(), 100, 100);
+
+        let _ = pointer.click(40, 30, PointerButton::Left, 1).unwrap();
+        let _ = pointer.click(40, 30, PointerButton::Left, 1).unwrap();
+
+        assert_eq!(events.motion_frames(), [(40, 30), (39, 30), (40, 30)]);
+        // The second click's motion frames come before its press.
+        let frames = events.frames.lock().unwrap().clone();
+        let key = EventType::KEY.0;
+        let left = KeyCode::BTN_LEFT.0;
+        let abs = EventType::ABSOLUTE.0;
+        let (x, y) = (AbsoluteAxisCode::ABS_X.0, AbsoluteAxisCode::ABS_Y.0);
+        assert_eq!(
+            frames[3..],
+            [
+                vec![(abs, x, 39), (abs, y, 30)],
+                vec![(abs, x, 40), (abs, y, 30)],
+                vec![(key, left, 1)],
+                vec![(key, left, 0)],
+            ]
+        );
+    }
+
+    /// Only a full repeat needs the extra frame: a changed axis carries the
+    /// motion. A new device starts at 0,0, so its first move there is a
+    /// repeat too, and the nudge stays on the axis.
+    #[test]
+    fn only_a_repeated_position_gets_the_extra_frame() {
+        let events = RecordedEvents::default();
+        let mut pointer = AbsPointer::with_events(events.clone(), 100, 100);
+
+        let _ = pointer.move_to(0, 0).unwrap();
+        let _ = pointer.move_to(0, 5).unwrap();
+        let _ = pointer.move_to(7, 5).unwrap();
+
+        assert_eq!(events.motion_frames(), [(1, 0), (0, 0), (0, 5), (7, 5)]);
+    }
+
+    #[test]
+    fn a_narrow_capture_uses_its_y_axis_for_repeated_motion() {
+        let events = RecordedEvents::default();
+        let mut pointer = AbsPointer::with_events(events.clone(), 1, 10);
+
+        let _ = pointer.move_to(0, 0).unwrap();
+        let _ = pointer.move_to(0, 9).unwrap();
+        let _ = pointer.move_to(0, 9).unwrap();
+
+        assert_eq!(
+            events.motion_frames(),
+            [(0, 1), (0, 0), (0, 9), (0, 8), (0, 9)]
+        );
+        let events = RecordedEvents::default();
+        let mut pointer = AbsPointer::with_events(events.clone(), 1, 1);
+        let _ = pointer.move_to(0, 0).unwrap();
+        assert_eq!(events.motion_frames(), [(0, 0)]);
+    }
+
+    /// A drag gets no extra frame per step. A short drag repeats points
+    /// on its path; a repeated step sends nothing, since the pointer is
+    /// already there.
+    #[test]
+    fn a_drag_gets_no_extra_frames() {
+        let events = RecordedEvents::default();
+        let mut pointer = AbsPointer::with_events(events.clone(), 100, 100);
+
+        let _ = pointer
+            .drag((10, 10), (13, 10), PointerButton::Left)
+            .unwrap();
+
+        assert_eq!(
+            events.motion_frames(),
+            [(10, 10), (11, 10), (12, 10), (13, 10)]
+        );
+    }
+
+    /// After a failed write the device's values are unknown, so the next
+    /// move takes the extra frame even to a new point.
+    #[test]
+    fn a_failed_motion_write_makes_the_next_move_nudge() {
+        let events = RecordedEvents::failing_on(&[0]);
+        let mut pointer = AbsPointer::with_events(events.clone(), 100, 100);
+
+        assert!(pointer.move_to(20, 20).is_err());
+        let _ = pointer.move_to(30, 30).unwrap();
+
+        assert_eq!(events.motion_frames(), [(20, 20), (29, 30), (30, 30)]);
     }
 
     #[test]
     fn click_releases_the_button_after_a_failed_press() {
-        // Calls 0–1 are motion frames; call 2 is the press. A failed write may still
+        // Call 0 moves the pointer and call 1 presses. A failed write may still
         // have reached the device, so the button must not stay down.
-        let events = RecordedEvents::failing_on(&[2]);
+        let events = RecordedEvents::failing_on(&[1]);
         let mut pointer = AbsPointer::with_events(events.clone(), 100, 100);
 
         let error = pointer.click(10, 10, PointerButton::Left, 1).unwrap_err();
@@ -788,8 +866,8 @@ pub(crate) mod tests {
 
     #[test]
     fn click_retries_a_failed_release() {
-        // Call 3 is the release. Try it once more and say whether it worked.
-        let events = RecordedEvents::failing_on(&[3, 4]);
+        // Call 2 is the release. Try it once more and say whether it worked.
+        let events = RecordedEvents::failing_on(&[2, 3]);
         let mut pointer = AbsPointer::with_events(events.clone(), 100, 100);
 
         let error = pointer.click(10, 10, PointerButton::Left, 2).unwrap_err();
@@ -836,7 +914,7 @@ pub(crate) mod tests {
             .filter(|(kind, _, _)| *kind == EventType::ABSOLUTE.0)
             .map(|(_, _, value)| *value)
             .collect();
-        assert_eq!(motion[..4], [1, 11, 0, 10]);
+        assert_eq!(motion[..2], [0, 10]);
         assert_eq!(motion[motion.len() - 2..], [99, 60]);
     }
 
@@ -896,14 +974,17 @@ pub(crate) mod tests {
 
         let error = format!("{:#}", pointer.scroll(None, 0, -1).unwrap_err());
 
-        assert!(error.contains("failed to emit absolute pointer wheel motion"), "{error}");
+        assert!(
+            error.contains("failed to emit absolute pointer wheel motion"),
+            "{error}"
+        );
         assert!(error.contains("uinput write failed"), "{error}");
     }
 
     #[test]
     fn drag_releases_the_button_after_failed_motion_and_reports_it() {
-        // Calls 0–1 move to the start, call 2 presses, call 3 starts the first step.
-        let events = RecordedEvents::failing_on(&[3]);
+        // Call 0 moves to the start, call 1 presses, and call 2 starts the first step.
+        let events = RecordedEvents::failing_on(&[2]);
         let mut pointer = AbsPointer::with_events(events.clone(), 100, 100);
 
         let error = pointer

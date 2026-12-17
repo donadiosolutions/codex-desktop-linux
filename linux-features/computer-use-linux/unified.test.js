@@ -16,14 +16,14 @@ const fixture = [
   'let env={CUA_REPL_ENABLED_SURFACES:s.join(","),[keys.services]:JSON.stringify(o)};',
   'function packaged(e,fail){try{if(fail)throw Error("instructions unavailable")}catch{}return{NODE_REPL_TRUSTED_SERVICES:e.NODE_REPL_TRUSTED_SERVICES??JSON.stringify(o),NODE_REPL_JS_BANNER:e.NODE_REPL_JS_BANNER??banner}}',
   'return{env,packaged}}',
-  'async function synchronize(root,e){let file=pathIo().join(root,".mcp.json"),raw=await (0,files.readFile)(file,"utf8"),parsed=codec.parse(JSON.parse(raw));Object.assign(parsed.mcpServers.cua_repl,build({...e,sharedPlugin:!0}));globalThis.lastShared=parsed.mcpServers.cua_repl}',
+  'async function synchronize(root,e){let file=pathIo().join(root,".mcp.json"),raw=await (0,files.readFile)(file,"utf8"),parsed=codec.parse(JSON.parse(raw));Object.assign(parsed.mcpServers.cua_repl,build({...e,sharedPlugin:!0}));globalThis.lastShared=parsed.mcpServers.cua_repl;return true}',
   'async function stage(bundle,base,options){let final=pathIo().join(base,"stable");let temp=await (0,files.mkdtemp)(pathIo().join(base,".staging-"));try{await (0,files.cp)(bundle.path,temp,{recursive:!0}),await synchronize(temp,options);try{await (0,files.rename)(temp,final)}catch(e){throw e}return final}finally{await (0,files.rm)(temp,{recursive:!0,force:!0})}}',
   'async function initialize(e){let g=e.marketplaces,f=await select(),{codexHome:w,marketplaceName:y,runtimePaths:z,browserBackends:v,cuaReplSurfaces:S}=f;',
   'let k=await thread({appServerConnection:e,appVersion:z,selection:f,hostServicesPipePath:null,includePrivateProcessEnv:!1});globalThis.lastThread=k;',
   'let t={browserBackends:v,deferTools:true,confirmationPolicyConfig:"{}",omitCuaConfirmationPolicyBySku:false,surfaces:S,nodeRepl:k["mcp_servers.node_repl"]};',
-  'let x=await async function(e){let p=lookup({marketplaceName:e.marketplaceName,marketplaces:e.marketplaces,pluginName:pluginIds.cua});if(!p?.plugin.installed)return!1;',
+  'let x=(await async function(e){let p=lookup({marketplaceName:e.marketplaceName,marketplaces:e.marketplaces,pluginName:pluginIds.cua});if(!p?.plugin.installed)return!1;',
   'let r=plugins.root({codexHome:e.codexHome,localVersion:p.plugin.localVersion,marketplaceName:p.marketplace.name,pluginName:p.plugin.name});',
-  'return await synchronize(r,e)}({...t,codexHome:w,marketplaceName:y,marketplaces:g});',
+  'return await synchronize(r,e)}({...t,codexHome:w,marketplaceName:y,marketplaces:g}))?structuredClone(t):null;',
   'let C=true,I="{}";return await e.sendAppServerRequest("config/batchWrite",{edits:[],expectedVersion:null}),{selection:f,cuaReplEnabled:C,executorLaunch:x,confirmationPolicyConfig:I}}',
   'async function thread({appServerConnection:e,appVersion:t,selection:r,verifyBrowserService:n=!1,includePrivateProcessEnv:i=!0,hostServicesPipePath:h=null}){',
   'let{codexHome:a,marketplaceName:o,browserServicePluginVersion:l,desktopFeatureAvailability:c,runtimePaths:d,shouldUseWslPaths:u,browserBackends:b,computerUse:p,computerUsePaths:m}=r;',
@@ -39,6 +39,7 @@ const fixture = [
 function execute(patched) {
   const context = {
     require,
+    structuredClone,
     process: { platform: "linux", env: { CODEX_LINUX_CUA_HOST_SOCKET: "/host.sock" } },
     pathIo: () => path,
     files: {
@@ -83,15 +84,24 @@ test("first initialization publishes the verified root before configuring the Li
   assert.equal(env.CODEX_LINUX_CUA_HOST_SOCKET, "/host.sock");
   const shared = api.getLastShared().env;
   assert.equal(JSON.parse(shared.NODE_REPL_TRUSTED_SERVICES).sky, "/verified/v/scripts/native-service.mjs");
+  assert.equal(result.executorLaunch.codexLinuxCuaPluginRoot, "/verified/v");
 });
 
-test("executor configuration uses its final plugin root before the staging directory is renamed", async () => {
-  const api = execute(applyUnifiedComputerUsePatch(fixture));
-  const root = await api.stage({ path: "/bundled" }, "/executor", { surfaces: ["computer"] });
+test("Work stages Browser and Any App against the final plugin root from the cloned config", async () => {
+  const api = execute(applyUnifiedComputerUsePatch(fixture.replace("m=[]", 'm=["browser"]')));
+  const { executorLaunch } = await api.initialize({
+    marketplaces: [{ marketplace: { name: "m" }, plugin: { name: "cua", installed: true, localVersion: "v" } }],
+    sendAppServerRequest: async () => null,
+  });
+  const root = await api.stage({ path: "/bundled" }, "/executor", executorLaunch);
   assert.equal(root, "/executor/stable");
   const env = api.getLastShared().env;
-  assert.equal(JSON.parse(env.NODE_REPL_TRUSTED_SERVICES).sky, `${root}/scripts/native-service.mjs`);
+  assert.deepEqual(JSON.parse(env.NODE_REPL_TRUSTED_SERVICES), {
+    browser: "@oai/browser-desktop/service",
+    sky: `${root}/scripts/native-service.mjs`,
+  });
   assert.ok(env.NODE_REPL_JS_BANNER.includes(`${root}/scripts/native-client.mjs`));
+  assert.equal(env.CODEX_LINUX_CUA_HOST_SOCKET, "/host.sock");
 });
 
 test("thread config without a verified plugin root keeps the browser service", async () => {
@@ -172,8 +182,8 @@ test("startup injection rejects a synchronization-local plugin lookup", () => {
   const scopedLookup = fixture
     .replace('function lookup({marketplaces:e,pluginName:t}){return e.find(e=>e.plugin.name===t)}', "")
     .replace(
-      "async function synchronize(root,e){return root}",
-      'async function synchronize(root,e){function lookup({marketplaces:e,pluginName:t}){return e.find(e=>e.plugin.name===t)}return root}',
+      "async function synchronize(root,e){",
+      'async function synchronize(root,e){function lookup({marketplaces:e,pluginName:t}){return e.find(e=>e.plugin.name===t)}',
     );
   assert.throws(() => applyUnifiedComputerUsePatch(scopedLookup),
     /plugin lookup binding lookup is not accessible from startup owner/u);
@@ -188,12 +198,12 @@ test("startup injection rejects a plugin lookup scoped to a later block", () => 
     const blockScopedLookup = fixture
       .replace('function lookup({marketplaces:e,pluginName:t}){return e.find(e=>e.plugin.name===t)}', "")
       .replace(
-        "let x=await async function(e){let p=lookup",
-        `let x;{${declaration}x=await async function(e){let p=lookup`,
+        "let x=(await async function(e){let p=lookup",
+        `let x;{${declaration}x=(await async function(e){let p=lookup`,
       )
       .replace(
-        "marketplaces:g});let C=true",
-        "marketplaces:g})};let C=true",
+        "marketplaces:g}))?structuredClone(t):null;let C=true",
+        "marketplaces:g}))?structuredClone(t):null};let C=true",
       );
     assert.doesNotThrow(() => new vm.Script(blockScopedLookup));
     assert.throws(() => applyUnifiedComputerUsePatch(blockScopedLookup),
@@ -208,13 +218,13 @@ test("startup injection rejects an unrelated accessible lookup shadowed by the s
       "function lookup(){return null}",
     )
     .replace(
-      "let x=await async function(e){let p=lookup",
+      "let x=(await async function(e){let p=lookup",
       "let x;{const lookup=({marketplaces:e,pluginName:t})=>e.find(e=>e.plugin.name===t);" +
-        "x=await async function(e){let p=lookup",
+        "x=(await async function(e){let p=lookup",
     )
     .replace(
-      "marketplaces:g});let C=true",
-      "marketplaces:g})};let C=true",
+      "marketplaces:g}))?structuredClone(t):null;let C=true",
+      "marketplaces:g}))?structuredClone(t):null};let C=true",
     );
   assert.doesNotThrow(() => new vm.Script(shadowedLookup));
   let unchanged = shadowedLookup;
