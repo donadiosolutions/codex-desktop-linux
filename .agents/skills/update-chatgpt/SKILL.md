@@ -1,6 +1,6 @@
 ---
 name: update-chatgpt
-description: Use when updating donadiosolutions/codex-desktop-linux from origin/main, repairing Fedora feature drift, or producing or installing the signed-upstream Fedora RPM on the custom branch.
+description: Use when updating donadiosolutions/codex-desktop-linux from origin/main, repairing Fedora feature drift, or building and installing the signed-upstream Fedora RPM on the custom branch without restarting ChatGPT Community.
 ---
 
 # Update ChatGPT
@@ -11,12 +11,16 @@ Preserve local history and accept only when signed-upstream, Fedora patch-report
 RPM, and Git provenance evidence agree. The sole downstream target is an RPM for
 the current Fedora host and architecture. Never suppress patch drift.
 
+Install the verified RPM automatically unless the user explicitly requests a
+build-only run. Leave any running ChatGPT Community instance open and verify
+the installed files without launching or restarting the app.
+
 Always resolve the latest signed stable release directly from OpenAI. Repository
 pins (including those merged from `origin/main`), existing artifacts, and local
 package overrides must not select the release for this workflow.
 
-**Host privilege route:** this workspace can have `NoNewPrivs: 1`. For an
-authorized RPM installation, use `ssh localhost` to reach the host and
+**Host privilege route:** this workspace can have `NoNewPrivs: 1`. For RPM
+installation, use `ssh localhost` to reach the host and
 `sudo -n` there. Check that route before starting an install. Do not try a
 root `systemd-run` or Polkit prompt from the contained process.
 
@@ -141,9 +145,9 @@ patch drift requires it. Never produce a downstream `.deb` deliverable.
    verification before accepting, installing, or pushing the candidate. Stop
    and report if releases keep advancing; do not start an unbounded rebuild loop.
 
-   If the task only requests the artifact, continue to the commit/push step.
-   When installation is requested or already authorized, record the user
-   updater unit's enabled/active state, then preflight the host privilege route:
+   Skip installation only for an explicit build-only request. Otherwise,
+   record the user updater unit's enabled/active state, then preflight the
+   host privilege route:
 
    ```bash
    updater_enabled_before="$(systemctl --user is-enabled codex-update-manager.service || true)"
@@ -240,15 +244,16 @@ patch drift requires it. Never produce a downstream `.deb` deliverable.
 - Never push a rejected or inconclusive candidate.
 - Never disable an enabled feature merely to get green without explicit user choice.
 - Repair source descriptors/hooks/tests, not generated output.
-- Require artifact and report evidence; `make` exit zero alone is insufficient.
-  When installation is in scope, also require exact installed-package evidence.
+- Require artifact and report evidence even when `make` exits successfully.
+  Require exact installed-package evidence unless the user requested a
+  build-only run.
 - Keep the workflow on the current Fedora architecture and the RPM output. Do
   not run distro matrices or inspect, build, validate, refresh, or publish a
   non-RPM downstream artifact, other-distro metadata, or other-architecture
   metadata. The signed upstream `.deb` trust input remains the sole exception.
-- In intentional sandbox mode, use the host `ssh localhost` + `sudo -n` route
-  for an authorized install. Stop if its read-only preflight fails. Reject a
-  nonzero SSH/root-shell result, unexpected DNF transaction, digest mismatch,
+- Use the host `ssh localhost` + `sudo -n` route for installation. Stop if its
+  read-only preflight fails. Reject a nonzero SSH/root-shell result,
+  unexpected DNF transaction, digest mismatch,
   or any root-context `rpm -V` output. Never run a competing install route.
 - On `EDQUOT` or error `-122`, retain workspace `TMPDIR` and inspect bytes and inodes.
-- Do not kill an open GUI during replacement unless a live restart was requested; verify installed files.
+- Leave the running GUI in place during replacement and verification.
