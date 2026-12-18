@@ -14,6 +14,35 @@ function currentSource() {
   return [fixture.pipeDeclaration, fixture.prepare, fixture.pipe, fixture.sync, ...fixture.callers].join(";");
 }
 
+function splitSource() {
+  const pipe = fixture.pipe.replace("useWsl:e,resourcesPath", "useWsl:e,nativeNodeSource:q,resourcesPath")
+    .replaceAll(/\bni\b/gu, "b.d");
+  const prepare = fixture.prepare.replace("async function ov(", "async function(");
+  const sync = fixture.sync.replace("async function syncPlugin(", "async function(")
+    .replace("useWsl:r,resourcesPath", 'useWsl:r,nativeNodeSource:"stdio",resourcesPath');
+  const callers = fixture.callers.join(";").replaceAll("await ov(", "await p.k(");
+  return "exports.modules={17(e,t,r){r.d(t,{},{d:\"CODEX_APP_TOOLS_PIPE_PATH\"})}," +
+    `18(e,t,r){var b=r(17);${pipe};r.d(t,{},{M:${sync},k:${prepare}})},` +
+    `19(e,t,r){var p=r(18);${callers}}};`;
+}
+
+test("split export forwards the sibling pipe and synchronizes local resume callers", () => {
+  const source = splitSource();
+  const patch = descriptors.find(({ id }) => id === "automation-plugin-pipe").apply;
+  const patched = patch(source);
+  assert.match(patched, /CODEX_APP_TOOLS_PIPE_PATH:process\.env\[b\.d\]\/\*codexLinuxForwardAutomationPipe\*\//);
+  assert.match(patched, /M:codexLinuxSyncInstalledAutomationPlugin,k:async function\(e\)/);
+  assert.match(patched, /await codexLinuxSyncInstalledAutomationPlugin\(e\);\/\*codexLinuxSyncAutomationPluginBeforeResume\*\//);
+  assert.match(patched, /await p\.k\(\{hostConfig:t,appServerVersion:s\.appServerVersion,appServerConnection:s\}\)/);
+  assert.match(patched, /await p\.k\(\{hostConfig:n\.hostConfig,appServerVersion:n\.appServerVersion,appServerConnection:n\}\)/);
+  assert.equal(patch(patched), patched);
+  assert.doesNotThrow(() => new vm.Script(patched));
+  assert.throws(() => patch(source.replace("var b=r(17)", "var b=r(77)")), /pipe patch did not match/);
+  assert.throws(() => patch(source.replace("var p=r(18)", "var p=r(88)")), /synchronization patch did not match/);
+  assert.throws(() => patch(patched.replace("M:codexLinuxSyncInstalledAutomationPlugin", "M:unrelated")),
+    /synchronization patch did not match/);
+});
+
 test("current signed bundle forwards the Desktop pipe and synchronizes the installed plugin", () => {
   const descriptor = descriptors.find(({ id }) => id === "automation-plugin-pipe");
   assert.ok(descriptor);

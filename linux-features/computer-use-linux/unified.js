@@ -227,11 +227,162 @@ function freshName(source, base) {
   return name;
 }
 
+function applyCurrentSplitArchitecture(chunk) {
+  const marker = "/*codex-linux-current-unified-cua*/";
+  const selectors = [...chunk.matchAll(selectorPattern())];
+  if (selectors.length !== 1) return null;
+  const selector = selectors[0];
+  const bounds = moduleBounds(chunk, selector.index);
+  const selectionModule = chunk.slice(bounds.start, bounds.end);
+  const selectionOwnerPattern = new RegExp(
+    `async function\\(\\{appServerConnection:${ID},desktopFeatureAvailability:${ID},marketplaces:(?<marketplaces>${ID}),` +
+      `shouldUseWslPaths:${ID},\\.\\.\\.${ID}\\}\\)\\{`, "gu");
+  const selectionOwners = [...selectionModule.matchAll(selectionOwnerPattern)];
+  // The previous unified owner shares the native surface selector, but not the
+  // current split selection function. Let the legacy semantic contract inspect
+  // it instead of misclassifying it as a drifted current owner.
+  if (selectionOwners.length === 0) return null;
+  if (selectionOwners.length !== 1) throw drift("current split selection owner");
+  const selectionOwner = selectionOwners[0];
+  const selectionReturn = unique(selectionModule, new RegExp(
+    `\\{codexHome:(?<home>${ID}),marketplaceName:(?<market>${ID}),` +
+    `browserServicePluginVersion:${ID}\\.browserServicePluginVersion,desktopFeatureAvailability:(?<features>${ID}),` +
+    `runtimePaths:(?<runtime>${ID}),shouldUseWslPaths:${ID},browserBackends:${ID},computerUse:(?<computer>${ID}),` +
+    `computerUsePaths:${ID}\\.paths,cuaReplSurfaces:(?<surfaceList>${ID})(?<selectionRoot>,${ROOT_KEY}:${ID})?\\}`, "gu"),
+  "current split selection return");
+  const lookup = unique(selectionModule, new RegExp(
+    `let ${ID}=(?<lookup>${ID})\\.T\\(\\{marketplaceName:${ID},marketplaces:${ID},pluginName:(?<constants>${ID})\\.jr\\}\\);`, "gu"),
+  "current unified plugin lookup");
+  const builders = [...chunk.matchAll(new RegExp(
+    `function (?<builder>${ID})\\(\\{browserBackends:(?<backends>${ID}),deferTools:(?<defer>${ID}),` +
+      `confirmationPolicyConfig:(?<confirmation>${ID})="\\{\\}",omitCuaConfirmationPolicyBySku:(?<omit>${ID}),` +
+      `surfaces:(?<builderSurfaces>${ID}),nodeRepl:(?<nodeRepl>${ID}),sharedPlugin:(?<shared>${ID})=!1` +
+      `(?<root>,${ROOT_KEY})?\\}\\)\\{`, "gu"))];
+  if (builders.length !== 1) return null;
+  const builder = builders[0];
+  const builderClose = findMatchingBrace(chunk, builder.index + builder[0].length - 1);
+  if (builderClose < 0) throw drift("current split builder owner");
+  const builderSource = chunk.slice(builder.index, builderClose + 1);
+  const service = unique(builderSource, new RegExp(
+    `${escapeRegExp(builder.groups.builderSurfaces)}\\.includes\\("computer"\\)&&\\((?<services>${ID})\\.sky=` +
+      `(?<patched>"linux"===process\\.platform\\?${escapeRegExp(pluginFile(ROOT_KEY, "native-service.mjs"))}:)?"@oai/sky/service"\\)`, "gu"),
+  "current split native service");
+  const environment = unique(builderSource, new RegExp(
+    `CUA_REPL_ENABLED_SURFACES:${escapeRegExp(builder.groups.builderSurfaces)}\\.join\\(","\\),` +
+      `(?<patched>\\.\\.\\.\\("linux"===process\\.platform&&${escapeRegExp(builder.groups.builderSurfaces)}\\.includes\\("computer"\\)\\?\\{` +
+      `CODEX_LINUX_CUA_HOST_SOCKET:process\\.env\\.CODEX_LINUX_CUA_HOST_SOCKET,NODE_REPL_JS_BANNER:[^}]+\\}:\\{\\}\\),)?`, "gu"),
+  "current split builder environment");
+  const sharedCall = unique(chunk, new RegExp(
+    `${escapeRegExp(builder.groups.builder)}\\(\\{\\.\\.\\.(?<options>${ID}),sharedPlugin:!0` +
+      `(?<root>,${ROOT_KEY}:(?<pluginRoot>${ID}))?\\}\\)`, "gu"),
+  "current split shared plugin builder");
+  const sharedOwner = enclosingFunction(chunk, sharedCall.index);
+  if (sharedOwner == null) throw drift("current split shared plugin synchronizer owner");
+  const sharedOwnerSource = chunk.slice(sharedOwner.start, sharedOwner.end);
+  const sharedOwnerHeader = sharedOwnerSource.match(new RegExp(
+    `^async function (?<sync>${ID})\\((?<pluginRoot>${ID}),(?<options>${ID})(?:,(?<finalRoot>${ID})=\\k<pluginRoot>)?\\)\\{`, "u"));
+  if (sharedOwnerHeader == null || sharedOwnerHeader.groups.options !== sharedCall.groups.options) {
+    throw drift("current split shared plugin synchronizer parameters");
+  }
+  unique(sharedOwnerSource, new RegExp(
+    `${ID}(?:\\(\\))?\\.join\\(${escapeRegExp(sharedOwnerHeader.groups.pluginRoot)},"\\.mcp\\.json"\\)`, "gu"),
+  "current split shared plugin root ownership");
+  const sync = escapeRegExp(sharedOwnerHeader.groups.sync);
+  const stage = unique(chunk, new RegExp(
+    String.raw`await \(0,(?<fs>${ID})\.cp\)\(${ID}\.path,(?<staged>${ID}),\{recursive:!0\}\),` +
+    String.raw`await ${sync}\(\k<staged>,(?<options>${ID})(?:,(?<passedRoot>${ID}))?\)(?<marker>/\*${MARKERS[4]}\*/)?` +
+    String.raw`,await \(0,\k<fs>\.rename\)\(\k<staged>,(?<finalRoot>${ID})\)`, "gu"),
+  "current split executor staging rename");
+  const daemonCall = unique(chunk, new RegExp(
+    `${ID}\\.${ID}\\(\\{browserBackends:(?<selection>${ID})\\.browserBackends,` +
+      `deferTools:\\k<selection>\\.desktopFeatureAvailability\\.deferCuaTools,confirmationPolicyConfig:${ID}\\.confirmationPolicyConfig,` +
+      `omitCuaConfirmationPolicyBySku:\\k<selection>\\.desktopFeatureAvailability\\.omitCuaConfirmationPolicyBySku,` +
+      `surfaces:\\k<selection>\\.cuaReplSurfaces,nodeRepl:${ID}(?<root>,${ROOT_KEY}:\\k<selection>\\.${ROOT_KEY})?\\}\\)`, "gu"),
+  "current split daemon builder");
+  const resumeOwner = enclosingFunction(chunk, daemonCall.index);
+  if (resumeOwner == null) throw drift("current split resume owner");
+  const resumeSource = chunk.slice(resumeOwner.start, resumeOwner.end);
+  const local = unique(resumeSource, new RegExp(String.raw`(?<local>${ID})="local"===${ID}\.hostConfig\.kind`, "gu"),
+    "current split local resume connection");
+  const resumeGate = unique(resumeSource, new RegExp(
+    String.raw`\.cuaReplEnabled\?\((?<linux>\("linux"===process\.platform&&${escapeRegExp(local.groups.local)}\|\|)?` +
+    String.raw`(?<daemon>"1"===${ID}\(\)\.env\.CODEX_APP_SERVER_USE_LOCAL_DAEMON)(?<close>\))?&&` +
+    String.raw`(?=\(${ID}\[\x60mcp_servers\.\$\{${ID}\.${ID}\}\x60\]=${escapeRegExp(daemonCall[0])})`, "gu"),
+  "current split local resume gate");
+  const hasBuilderGuard = builderSource.includes(guard(ROOT_KEY));
+  const patched = selector.groups.linux != null || builder.groups.root != null || service.groups.patched != null ||
+    environment.groups.patched != null || sharedCall.groups.root != null || daemonCall.groups.root != null ||
+    resumeGate.groups.linux != null || stage.groups.marker != null || stage.groups.passedRoot != null || chunk.includes(marker);
+  if (patched) {
+    if (selector.groups.linux != null && selector.groups.modeLinux != null && selectionReturn.groups.selectionRoot != null && builder.groups.root != null &&
+        service.groups.patched != null && environment.groups.patched != null && sharedCall.groups.root != null &&
+        sharedCall.groups.pluginRoot === sharedOwnerHeader.groups.finalRoot && daemonCall.groups.root != null &&
+        stage.groups.passedRoot === stage.groups.finalRoot && stage.groups.marker != null &&
+        resumeGate.groups.linux != null && resumeGate.groups.close != null && hasBuilderGuard &&
+        chunk.split(marker).length === 2) return chunk;
+    throw drift("partial current split unified Computer Use patch");
+  }
+  const g = selector.groups;
+  const selectorReplacement =
+    `${g.native}=${g.ready}&&${g.features}.computerUse&&${g.legacy}.computerUseEnabled&&("win32"===${g.runtime}.platform||"darwin"===${g.runtime}.platform&&null!=${g.legacy}.paths.serviceAppPath)` +
+    `||${g.ready}&&"linux"===${g.runtime}.platform&&${g.features}.computerUse&&${g.legacy}.computerUseEnabled,` +
+    `${g.mode}="linux"===${g.runtime}.platform?${g.native}:${g.modeValue}`;
+  const root = `codexLinuxCuaPluginRoot`;
+  const selectionInjection = `${marker}let codexLinuxCuaPlugin=${g.native}&&"linux"===${g.runtime}.platform?` +
+    `${lookup.groups.lookup}.T({marketplaceName:${selectionReturn.groups.market},` +
+    `marketplaces:${selectionOwner.groups.marketplaces},pluginName:${lookup.groups.constants}.jr}):null,${root}=` +
+    `codexLinuxCuaPlugin?.plugin.installed?${lookup.groups.constants}.Li({codexHome:${selectionReturn.groups.home},` +
+    `localVersion:codexLinuxCuaPlugin.plugin.localVersion,marketplaceName:codexLinuxCuaPlugin.marketplace.name,` +
+    `pluginName:codexLinuxCuaPlugin.plugin.name}):null;`;
+  const returnReplacement = selectionReturn[0].replace(/\}$/, `,${ROOT_KEY}:${root}}`);
+  const selectionReturnIndex = selectionModule.lastIndexOf("return ", selectionReturn.index);
+  if (selectionReturnIndex < 0 || selectionReturn.index - selectionReturnIndex > 200) {
+    throw drift("current split selection return owner");
+  }
+  const builderHeader = builder[0].replace(`${builder.groups.shared}=!1}){`, `${builder.groups.shared}=!1,${ROOT_KEY}}){`) +
+    `if("linux"===process.platform&&${builder.groups.builderSurfaces}.includes("computer")){${guard(ROOT_KEY)}}`;
+  const serviceReplacement = `${builder.groups.builderSurfaces}.includes("computer")&&(${service.groups.services}.sky=` +
+    `"linux"===process.platform?${pluginFile(ROOT_KEY, "native-service.mjs")}:"@oai/sky/service")`;
+  const environmentReplacement = `CUA_REPL_ENABLED_SURFACES:${builder.groups.builderSurfaces}.join(","),` +
+    `...("linux"===process.platform&&${builder.groups.builderSurfaces}.includes("computer")?{` +
+    `CODEX_LINUX_CUA_HOST_SOCKET:process.env.CODEX_LINUX_CUA_HOST_SOCKET,NODE_REPL_JS_BANNER:${banner(ROOT_KEY)}}:{}),`;
+  // Write the configuration in staging with paths that survive promotion.
+  const finalPluginRoot = freshName(sharedOwnerSource, ROOT_KEY);
+  const sharedHeader = sharedOwnerHeader[0].slice(0, -2) +
+    `,${finalPluginRoot}=${sharedOwnerHeader.groups.pluginRoot}){`;
+  const sharedReplacement = sharedCall[0].replace(/\}\)$/, `,${ROOT_KEY}:${finalPluginRoot}})`);
+  const stageCall = `${sharedOwnerHeader.groups.sync}(${stage.groups.staged},${stage.groups.options})`;
+  const stageReplacement = stage[0].replace(stageCall, `${stageCall.slice(0, -1)},${stage.groups.finalRoot})/*${MARKERS[4]}*/`);
+  // A shared local Linux connection does not have the daemon launch marker.
+  const resumeGateReplacement = `.cuaReplEnabled?(("linux"===process.platform&&${local.groups.local}||${resumeGate.groups.daemon})&&`;
+  const daemonReplacement = daemonCall[0].replace(/\}\)$/, `,${ROOT_KEY}:${daemonCall.groups.selection}.${ROOT_KEY}})`);
+  const edits = [
+    { index: selector.index, length: selector[0].length, replacement: selectorReplacement },
+    { index: bounds.start + selectionReturnIndex, length: 0, replacement: selectionInjection },
+    { index: bounds.start + selectionReturn.index, length: selectionReturn[0].length, replacement: returnReplacement },
+    { index: builder.index, length: builder[0].length, replacement: builderHeader },
+    { index: builder.index + service.index, length: service[0].length, replacement: serviceReplacement },
+    { index: builder.index + environment.index, length: environment[0].length, replacement: environmentReplacement },
+    { index: sharedCall.index, length: sharedCall[0].length, replacement: sharedReplacement },
+    { index: sharedOwner.start, length: sharedOwnerHeader[0].length, replacement: sharedHeader },
+    { index: stage.index, length: stage[0].length, replacement: stageReplacement },
+    { index: resumeOwner.start + resumeGate.index, length: resumeGate[0].length, replacement: resumeGateReplacement },
+    { index: daemonCall.index, length: daemonCall[0].length, replacement: daemonReplacement },
+  ];
+  let result = chunk;
+  for (const edit of edits.sort((a, b) => b.index - a.index)) {
+    result = result.slice(0, edit.index) + edit.replacement + result.slice(edit.index + edit.length);
+  }
+  return result;
+}
+
 function applyUnifiedComputerUsePatch(chunk) {
   if (!chunk.includes("cuaReplSurfaces")) {
     console.warn("WARN: Could not find the unified Computer Use surface selector - skipping Linux unified Computer Use patch");
     return chunk;
   }
+  const current = applyCurrentSplitArchitecture(chunk);
+  if (current != null) return current;
   const selectors = [...chunk.matchAll(selectorPattern())];
   if (selectors.length !== 1) throw drift(`native surface selector matched ${selectors.length} times`);
   const bounds = moduleBounds(chunk, selectors[0].index);

@@ -81,14 +81,14 @@ function resumeHarness(source, trustedServicesKey, chunks) {
   const builder = only(source, new RegExp(
     `function (${IDENT})\\(\\{browserBackends:(${IDENT}),deferTools:${IDENT},` +
     `confirmationPolicyConfig:${IDENT}="\\{\\}",omitCuaConfirmationPolicyBySku:${IDENT},surfaces:${IDENT},` +
-    `nodeRepl:${IDENT},sharedPlugin:${IDENT}=!1,codexLinuxCuaPluginRoot:${IDENT}\\}`,
+    `nodeRepl:${IDENT},sharedPlugin:${IDENT}=!1,codexLinuxCuaPluginRoot\\}`,
     "g",
   ));
   const call = only(source, new RegExp(
-    `(${IDENT})\\[\`mcp_servers\\.\\$\\{(${IDENT})\\.(${IDENT})\\}\`\\]=${escapeRegExp(builder[1])}\\(\\{browserBackends:(${IDENT})\\.browserBackends,`, "g"));
+    `(${IDENT})\\[\`mcp_servers\\.\\$\\{(${IDENT})\\.(${IDENT})\\}\`\\]=(${IDENT})\\.([\\w$]+)\\(\\{browserBackends:(${IDENT})\\.browserBackends,`, "g"));
   const buildSource = owner(source, builder.index);
   const resumeSource = owner(source, call.index);
-  const selection = call[4];
+  const selection = call[6];
   const local = only(resumeSource, new RegExp(
     `(${IDENT})="local"===(${IDENT})\\.hostConfig\\.kind`,
     "g",
@@ -98,19 +98,19 @@ function resumeHarness(source, trustedServicesKey, chunks) {
     "g",
   ));
   const posture = only(resumeSource, new RegExp(
-    `(${IDENT})=${local[1]}&&${features[1]}\\.browserUseTinysky\\?await (${IDENT})\\(${local[2]}\\):null`,
+    `(${IDENT})=${local[1]}&&${features[1]}\\.browserUseTinysky\\?await (${IDENT})\\.([\\w$]+)\\(${local[2]}\\):null`,
     "g",
   ));
   const cache = only(resumeSource, new RegExp(
-    `(${IDENT})=${local[1]}&&!${features[1]}\\.browserUseTinysky\\?await ${posture[2]}\\(${local[2]},\\{waitForReconcile:!1\\}\\):${posture[1]}`,
+    `(${IDENT})=${local[1]}&&!${features[1]}\\.browserUseTinysky\\?await ${posture[2]}\\.${escapeRegExp(posture[3])}\\(${local[2]},\\{waitForReconcile:!1\\}\\):${posture[1]}`,
     "g",
   ));
   const select = only(resumeSource, new RegExp(
-    `${posture[1]}\\?\\.selection\\?\\?await (${IDENT})\\(`,
+    `${posture[1]}\\?\\.selection\\?\\?await (${IDENT})\\.([\\w$]+)\\(`,
     "g",
   ));
   const config = only(resumeSource, new RegExp(
-    `let ${IDENT}=await (${IDENT})\\(\\{\\.\\.\\.(${IDENT}),selection:${selection},` +
+    `(?:let |,)${IDENT}=await (${IDENT})\\.([\\w$]+)\\(\\{\\.\\.\\.${IDENT},selection:${selection},` +
     `verifyBrowserService:${local[1]}&&null==${cache[1]}\\}\\)`,
     "g",
   ));
@@ -118,12 +118,12 @@ function resumeHarness(source, trustedServicesKey, chunks) {
     `(${IDENT})=${local[1]}\\?await ${local[2]}\\.getAuthenticatedPrincipal\\(\\)\\.catch\\(\\(\\)=>null\\):null`,
     "g",
   ));
-  const identity = only(resumeSource, new RegExp(`=${local[1]}\\?(${IDENT})\\(${principal[1]}\\)\\?\\?(${IDENT}):null`, "g"));
+  const identity = only(resumeSource, new RegExp(`let ${IDENT}=(${IDENT})\\(${principal[1]}\\)\\?\\?(${IDENT});Object`, "g"));
   const env = only(resumeSource, new RegExp(
-    `Object\\.assign\\(${IDENT}\\.env,\\{\\[(${IDENT})\\.${IDENT}\\]:${IDENT},\\[\\1\\.${IDENT}\\]:(${IDENT})\\(\\)\\.env\\[(${IDENT})\\]\\?\\?"",`, "g"));
+    `Object\\.assign\\(${IDENT}\\.env,\\{\\[(${IDENT})\\.${IDENT}\\]:${IDENT},\\[\\1\\.${IDENT}\\]:(${IDENT})\\(\\)\\.env\\[(${IDENT})\\.([\\w$]+)\\]\\?\\?"",`, "g"));
   const accessKeys = only(resumeSource, new RegExp(
     `Object\\.assign\\(${IDENT}\\.env,\\{\\[${IDENT}\\.(${IDENT})\\]:${IDENT},` +
-    `\\[${IDENT}\\.(${IDENT})\\]:${IDENT}\\(\\)\\.env\\[${IDENT}\\]\\?\\?"",\\[${IDENT}\\.(${IDENT})\\]:`, "g"));
+    `\\[${IDENT}\\.(${IDENT})\\]:${IDENT}\\(\\)\\.env\\[${IDENT}\\.${IDENT}\\]\\?\\?"",\\[${IDENT}\\.(${IDENT})\\]:`, "g"));
   const accessModule = browserAccessModule(source, call.index, env[1], chunks);
   const accessConstants = new Map(accessKeys.slice(1).map(key => {
     const exported = only(accessModule, new RegExp(
@@ -132,13 +132,14 @@ function resumeHarness(source, trustedServicesKey, chunks) {
       `(?:let |,)${escapeRegExp(exported[1])}="(BROWSER_USE_ACCESS_[A-Z_]+)"`, "g"));
     return [key, value[1]];
   }));
-  const fallback = only(resumeSource, new RegExp(`:\\{\\.\\.\\.${IDENT},\\.\\.\\.(${IDENT})\\}\\}$`, "g"));
-  const cleanup = only(resumeSource, new RegExp(`\\)\\),(${IDENT})\\(${IDENT}\\["mcp_servers\\.node_repl"\\],${selection}\\.cuaReplSurfaces\\)`, "g"));
+  const fallback = only(resumeSource, new RegExp(`:\\{\\.\\.\\.${IDENT},\\.\\.\\.${call[4]}\\.(${IDENT})\\}\\}$`, "g"));
+  const cleanup = only(resumeSource, new RegExp(
+    `\\)\\),${call[4]}\\.(${IDENT})\\(${IDENT},${selection}\\.cuaReplSurfaces\\)`, "g"));
   const packageRoot = only(buildSource, new RegExp(
     `(${IDENT})\\(\\)\\.join\\((${IDENT})\\.env\\[(${IDENT})\\.(${IDENT})\\],"@oai/cua-repl"\\)`, "g"));
   const services = only(buildSource, new RegExp(`\\[(${IDENT})\\.(${IDENT})\\]:JSON\\.stringify\\(${IDENT}\\)`, "g"));
   const deleteEnvKey = only(buildSource, new RegExp(
-    `\\[(${IDENT})\\]:\\[${IDENT}\\?\\.env\\[\\1\\],${IDENT},"CUA_REPL_CONFIRMATION_POLICY_CONFIG"\\]\\.filter\\(Boolean\\)\\.join`,
+    `\\[(${IDENT})\\.(${IDENT})\\]:\\[${IDENT}\\?\\.env\\[\\1\\.\\2\\],${IDENT},"CUA_REPL_CONFIRMATION_POLICY_CONFIG"\\]\\.filter\\(Boolean\\)\\.join`,
     "g",
   ));
   const backends = only(buildSource, new RegExp(`\\[(${IDENT})\\.(${IDENT})\\]:${builder[2]}\\.join\\(","\\)`, "g"));
@@ -147,7 +148,6 @@ function resumeHarness(source, trustedServicesKey, chunks) {
   const fileUrls = [null, oneAlias(buildSource, new RegExp(`\\(0,(${IDENT})\\.pathToFileURL\\)`, "g"))];
   const platforms = only(buildSource, new RegExp(`(${IDENT})\\[${IDENT}\\];if\\(!${IDENT}\\)throw Error\\(\`unsupported cua_repl platform`, "g"));
   assert.equal(services[1], packageRoot[3]);
-  assert.equal(services[1], call[2]);
 
   let cached;
   let instructionsAvailable = true;
@@ -157,38 +157,20 @@ function resumeHarness(source, trustedServicesKey, chunks) {
     get: (_, key) => key === call[3] ? "cua_repl" :
       key === services[2] ? trustedServicesKey : accessConstants.get(key) ?? String(key),
   });
-  const globals = {
-    [deleteEnvKey[1]]: "NODE_REPL_ENV_DELETE",
+  const builderGlobals = {
     [packageRoot[1]]: () => path,
     [packageRoot[3]]: constants,
     [backends[1]]: constants,
-    [env[1]]: constants,
+    [deleteEnvKey[1]]: constants,
     [files[1]]: {
       readFileSync: file => {
         // The packaged fallback checks `instanceof Error` in its own realm.
-        if (!instructionsAvailable) throw Object.assign(new (vm.runInContext("Error", globals))(`missing ${file}`), { code: "ENOENT" });
+        if (!instructionsAvailable) throw Object.assign(new (vm.runInContext("Error", builderContext))(`missing ${file}`), { code: "ENOENT" });
         return file.pathname.endsWith("banner.js") ? 'await import("@oai/cua/tinyskyAlt");' : "instructions";
       },
     },
     [fileUrls[1]]: { pathToFileURL: url.pathToFileURL },
     [platforms[1]]: { linux: "linux" },
-    [posture[2]]: async () => cached,
-    [features[2]]: { [features[3]]: () => ({ browserUseTinysky: true }) },
-    [select[1]]: () => {
-      if (connectionKind === "local") throw Error("Unexpected fallback instead of cached selection");
-      return cached.selection;
-    },
-    [config[1]]: async () => ({
-      "mcp_servers.node_repl": {
-        command: "/node", args: [], env: { [packageRoot[4]]: "/bundled", [executable[1]]: "/node" },
-      },
-    }),
-    [identity[1]]: principal => principal?.executor ?? null,
-    [identity[2]]: "api-key",
-    [env[2]]: () => ({ env: accessEnv }),
-    [env[3]]: "browserIdentity",
-    [fallback[1]]: { "mcp_servers.cua_repl": { enabled: false } },
-    [cleanup[1]]: () => {},
     URL,
     require: name => {
       assert.equal(name, "node:path");
@@ -196,9 +178,30 @@ function resumeHarness(source, trustedServicesKey, chunks) {
     },
     process: { platform: "linux", execPath: "/electron", env: { CODEX_LINUX_CUA_HOST_SOCKET: "/runtime/cua.sock" } },
   };
-  // Function declarations need a shared lexical scope for the builder call.
-  vm.createContext(globals);
-  const sharedResume = vm.runInContext(`${buildSource}\n(${resumeSource})`, globals);
+  const builderContext = vm.createContext(builderGlobals);
+  const buildConfig = vm.runInContext(`${buildSource}\n${builder[1]}`, builderContext);
+  const globals = {
+    [call[2]]: constants,
+    [env[1]]: constants,
+    [call[4]]: { [call[5]]: buildConfig, [fallback[1]]: { "mcp_servers.cua_repl": { enabled: false } }, [cleanup[1]]: () => {} },
+    [posture[2]]: { [posture[3]]: async () => cached },
+    [features[2]]: { [features[3]]: () => ({ browserUseTinysky: true }) },
+    [select[1]]: { [select[2]]: () => {
+      if (connectionKind === "local") throw Error("Unexpected fallback instead of cached selection");
+      return cached.selection;
+    } },
+    [config[1]]: { [config[2]]: async () => ({
+      "mcp_servers.node_repl": {
+        command: "/node", args: [], env: { [packageRoot[4]]: "/bundled", [executable[1]]: "/node" },
+      },
+    }) },
+    [identity[1]]: principal => principal?.executor ?? null,
+    [identity[2]]: "api-key",
+    [env[2]]: () => ({ env: accessEnv }),
+    [env[3]]: { [env[4]]: "browserIdentity" },
+    process: builderGlobals.process,
+  };
+  const sharedResume = vm.runInNewContext(`(${resumeSource})`, globals);
   return async (selectionValue, { enabled = true, instructions = true, kind = "local", browserAccess = {} } = {}) => {
     cached = { selection: selectionValue, cuaReplEnabled: enabled, confirmationPolicyConfig: "{}" };
     instructionsAvailable = instructions;
@@ -276,4 +279,59 @@ test("official per-thread CUA overrides carry the trusted root when resuming cha
   }
   assert.equal((await resume(selection, { enabled: false })).enabled, false);
   assert.equal((await resume(selection, { kind: "ssh" })).enabled, false);
+});
+
+test("official current split Computer Use publishes and propagates the verified plugin root", {
+  skip: !process.env.CODEX_SIGNED_EXTRACTED_APP,
+}, () => {
+  const main = findMainProcessChunks(process.env.CODEX_SIGNED_EXTRACTED_APP);
+  assert(main);
+  const owners = main.chunks.map(name =>
+    fs.readFileSync(path.join(main.buildDir, name), "utf8")
+  ).filter(source => source.includes("cuaReplSurfaces:"));
+  assert.equal(owners.length, 1);
+
+  const source = owners[0];
+  const patched = applyUnifiedComputerUsePatch(source);
+  assert.notEqual(patched, source);
+  assert.doesNotThrow(() => new vm.Script(patched));
+  assert.equal(applyUnifiedComputerUsePatch(patched), patched);
+
+  assert.match(patched,
+    /\/\*codex-linux-current-unified-cua\*\/let codexLinuxCuaPlugin=[\w$]+&&"linux"===[\w$]+\.platform\?[\w$]+\.T\(\{marketplaceName:[\w$]+,marketplaces:[\w$]+,pluginName:[\w$]+\.jr\}\):null,codexLinuxCuaPluginRoot=codexLinuxCuaPlugin\?\.plugin\.installed\?/u);
+  assert.match(patched,
+    /computerUsePaths:[\w$]+\.paths,cuaReplSurfaces:[\w$]+,codexLinuxCuaPluginRoot:codexLinuxCuaPluginRoot\}/u);
+  assert.match(patched,
+    /function [\w$]+\(\{browserBackends:[\w$]+,deferTools:[\w$]+,confirmationPolicyConfig:[\w$]+="\{\}",omitCuaConfirmationPolicyBySku:[\w$]+,surfaces:[\w$]+,nodeRepl:[\w$]+,sharedPlugin:[\w$]+=!1,codexLinuxCuaPluginRoot\}\)\{/u);
+  assert.match(patched,
+    /\.sky="linux"===process\.platform\?require\("node:path"\)\.join\(codexLinuxCuaPluginRoot,"scripts","native-service\.mjs"\):"@oai\/sky\/service"/u);
+  assert.match(patched,
+    /NODE_REPL_JS_BANNER:'await import\("@oai\/cua\/tinyskyAlt"\);await\(await import\('\+JSON\.stringify\(require\("node:path"\)\.join\(codexLinuxCuaPluginRoot,"scripts","native-client\.mjs"\)\)\+'\)\)\.installLinuxComputerUse\(cua\);'/u);
+  assert.match(patched,
+    /sharedPlugin:!0,codexLinuxCuaPluginRoot:[\w$]+\}\)/u);
+  const sharedPluginOwners = [...patched.matchAll(new RegExp(
+    `async function (?<sync>[\\w$]+)\\((?<pluginRoot>[\\w$]+),(?<options>[\\w$]+),(?<finalRoot>[\\w$]+)=\\k<pluginRoot>\\)\\{` +
+      `[\\s\\S]{0,2000}?[\\w$]+(?:\\(\\))?\\.join\\(\\k<pluginRoot>,"\\.mcp\\.json"\\)` +
+      `[\\s\\S]{0,2000}?[\\w$]+\\(\\{\\.\\.\\.\\k<options>,sharedPlugin:!0,` +
+      `codexLinuxCuaPluginRoot:\\k<finalRoot>\\}\\)`, "gu"))];
+  assert.equal(sharedPluginOwners.length, 1);
+  assert.notEqual(sharedPluginOwners[0].groups.pluginRoot, sharedPluginOwners[0].groups.options);
+  const sync = escapeRegExp(sharedPluginOwners[0].groups.sync);
+  assert.match(patched, new RegExp(
+    String.raw`await ${sync}\((?<staged>[\w$]+),[\w$]+,(?<final>[\w$]+)\)/\*codexLinuxUnifiedCuaExecutor\*/,await \(0,[\w$]+\.rename\)\(\k<staged>,\k<final>\)`, "u"));
+  assert.match(patched,
+    /nodeRepl:[\w$]+,codexLinuxCuaPluginRoot:[\w$]+\.codexLinuxCuaPluginRoot\}\)/u);
+  assert.doesNotMatch(patched, /codexLinuxCuaContext/u);
+
+  for (const drifted of [
+    patched.replace('"scripts","native-service.mjs"', '"scripts","changed-service.mjs"'),
+    patched.replace(
+      `sharedPlugin:!0,codexLinuxCuaPluginRoot:${sharedPluginOwners[0].groups.finalRoot}})`,
+      `sharedPlugin:!0,codexLinuxCuaPluginRoot:${sharedPluginOwners[0].groups.options}})`,
+    ),
+    patched.replace(/,codexLinuxCuaPluginRoot:[\w$]+\.codexLinuxCuaPluginRoot\}\)/u, "})"),
+  ]) {
+    assert.notEqual(drifted, patched);
+    assert.throws(() => applyUnifiedComputerUsePatch(drifted), /contract drift/u);
+  }
 });

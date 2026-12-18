@@ -2,8 +2,7 @@
 
 const { findMatchingBrace } = require("../../scripts/patches/lib/minified-js.js");
 
-function rspackFactories(source) {
-  const marker = "__webpack_modules__={";
+function rspackFactories(source, marker = "__webpack_modules__={") {
   const table = source.indexOf(marker);
   if (table === -1 || source.indexOf(marker, table + marker.length) !== -1) return [];
 
@@ -30,4 +29,8 @@ function rspackFactories(source) {
   return factories;
 }
 
-module.exports = { rspackFactories };
+function rspackChunkFactories(source) {
+  return rspackFactories(source, "exports.modules={");
+}
+
+module.exports = { rspackChunkFactories, rspackFactories };

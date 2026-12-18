@@ -18,12 +18,19 @@ const PATCHED_READY_PATTERN = new RegExp(
 // The bundler emits module-member calls either indirectly as `(0,m.Xy)(...)`
 // or directly as `m.X(...)`; both forms occur in current official chunks.
 const MEMBER_CALLEE = `(?:\\(0,${JS_IDENT}\\.${JS_IDENT}\\)|${JS_IDENT}\\.${JS_IDENT})`;
-const FETCH_TAIL =
+const LEGACY_FETCH_TAIL =
   `\\{let ${JS_IDENT}=\\{method:${JS_IDENT},(?:cache:${JS_IDENT},)?headers:${JS_IDENT},body:${JS_IDENT}\\(\\),` +
   `redirect:[^,{}]{1,120},signal:(?<signal>${JS_IDENT}),credentials:(?<credentialsFlag>${JS_IDENT})\\?"include":"same-origin"\\};` +
   `\\(${JS_IDENT}\\|\\|!\\k<credentialsFlag>&&${MEMBER_CALLEE}\\(${JS_IDENT},${JS_IDENT}\\)\\)&&\\(${JS_IDENT}\\.credentials="omit"\\),` +
   `(?:(?<preflight>\\k<signal>\\.throwIfAborted\\(\\),${JS_IDENT}\\?\\.\\(\\)),)?` +
   `${JS_IDENT}=await this\\.options\\.applicationNetwork\\.fetch\\(`;
+const CURRENT_FETCH_TAIL =
+  `\\{let ${JS_IDENT}=\\{method:${JS_IDENT},(?:cache:${JS_IDENT},)?headers:${JS_IDENT},body:${JS_IDENT}\\(\\),` +
+  `redirect:[^,{}]{1,120},signal:(?<currentSignal>${JS_IDENT}),credentials:"same-origin"\\};` +
+  `\\(${JS_IDENT}\\|\\|${MEMBER_CALLEE}\\(${JS_IDENT},${JS_IDENT}\\)\\)&&\\(${JS_IDENT}\\.credentials="omit"\\),` +
+  `(?:(?<currentPreflight>\\k<currentSignal>\\.throwIfAborted\\(\\),${JS_IDENT}\\?\\.\\(\\)),)?` +
+  `${JS_IDENT}=await this\\.options\\.applicationNetwork\\.fetch\\(`;
+const FETCH_TAIL = `(?:${LEGACY_FETCH_TAIL}|${CURRENT_FETCH_TAIL})`;
 const FETCH_GATE = new RegExp(`if\\(null==(${JS_IDENT})\\)(?=${FETCH_TAIL})`, "g");
 const NO_PROXY_AUTH = "!codexLinuxProxyAuthEntry()";
 const NO_PROXY_AUTH_PATTERN = "!codexLinuxProxyAuthEntry\\(\\)";
@@ -35,7 +42,7 @@ const PATCHED_FETCH_GATE = new RegExp(
 const REQUEST_PATTERN = new RegExp(
   `let (?<request>${JS_IDENT})=(?<owner>this\\.options\\.applicationNetwork)\\.request\\(` +
     `\\{method:(?<method>${JS_IDENT}),url:(?<url>${JS_IDENT}),redirect:(?<redirect>[^,{}]{1,120}),` +
-    `headers:(?<headers>${JS_IDENT}),useSessionCookies:(?<cookies>${JS_IDENT})\\}\\),` +
+    `headers:(?<headers>${JS_IDENT}),useSessionCookies:(?<cookies>(?:${JS_IDENT}|![01]))\\}\\),` +
     `(?<last>${JS_IDENT})=-1,(?<progressHandler>${JS_IDENT})=\\((?<loaded>${JS_IDENT}),(?<total>${JS_IDENT})\\)=>` +
     `\\{\\k<loaded>!==\\k<last>&&\\(\\k<last>=\\k<loaded>,(?<callback>${JS_IDENT})` +
     `\\(\\{loaded:\\k<loaded>,total:\\k<total>\\}\\)\\)\\};` +
@@ -44,7 +51,7 @@ const REQUEST_PATTERN = new RegExp(
 );
 const PATCHED_REQUEST_PATTERN = new RegExp(
   `let (?<request>${JS_IDENT})=this\\.options\\.applicationNetwork\\.request\\(` +
-    `\\{method:${JS_IDENT},url:${JS_IDENT},redirect:[^,{}]{1,120},headers:${JS_IDENT},useSessionCookies:${JS_IDENT}\\}\\);` +
+    `\\{method:${JS_IDENT},url:${JS_IDENT},redirect:[^,{}]{1,120},headers:${JS_IDENT},useSessionCookies:(?:${JS_IDENT}|![01])\\}\\);` +
     `codexLinuxAttachProxyAuthToRequest\\(\\k<request>\\);let (?<last>${JS_IDENT})=-1,` +
     `(?<progressHandler>${JS_IDENT})=\\((?<loaded>${JS_IDENT}),(?<total>${JS_IDENT})\\)=>` +
     `\\{null!=(?<callback>${JS_IDENT})&&\\k<loaded>!==\\k<last>&&` +
@@ -73,7 +80,8 @@ function count(source, pattern) {
 // The signed non-progress path reports dispatch immediately before issuing the
 // request. Keep that notification when proxy authentication takes the
 // ClientRequest path instead.
-function proxyFetchCondition(preflight) {
+function proxyFetchCondition({ preflight = undefined, currentPreflight }) {
+  preflight ??= currentPreflight;
   return preflight == null ? NO_PROXY_AUTH : `(${NO_PROXY_AUTH}||(${preflight},!1))`;
 }
 
@@ -100,7 +108,7 @@ function applyAuthenticatedProxyPatch(currentSource) {
     fetches === 1 && patchedFetches.length === 0 && requests === 1 && patchedRequests === 0;
   const complete = helpers === HELPER_NEEDLES.length && ready === 0 && patchedReady === 1 &&
     fetches === 0 && patchedFetches.length === 1 &&
-    patchedFetches[0].groups.condition === proxyFetchCondition(patchedFetches[0].groups.preflight) &&
+    patchedFetches[0].groups.condition === proxyFetchCondition(patchedFetches[0].groups) &&
     requests === 0 && patchedRequests === 1;
   if (complete) return currentSource;
   if (!pristine) {
@@ -113,7 +121,7 @@ function applyAuthenticatedProxyPatch(currentSource) {
   let patchedSource = currentSource
     .replace(READY_PATTERN, (match, electron) => `(codexLinuxInstallProxyAuthHandler(${electron}),${match})`)
     .replace(FETCH_GATE, (_match, progressVar, ...args) =>
-      `if(null==${progressVar}&&${proxyFetchCondition(args.at(-1).preflight)})`)
+      `if(null==${progressVar}&&${proxyFetchCondition(args.at(-1))})`)
     .replace(REQUEST_PATTERN, (...args) => {
       const groups = args.at(-1);
       return `let ${groups.request}=${groups.owner}.request({method:${groups.method},url:${groups.url},redirect:${groups.redirect},headers:${groups.headers},useSessionCookies:${groups.cookies}});` +

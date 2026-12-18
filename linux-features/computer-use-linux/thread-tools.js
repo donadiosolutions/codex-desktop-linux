@@ -15,7 +15,9 @@ function creationRequest(source) {
   const [request] = matches;
   // The request must use the Desktop MCP predicate from its own input builder.
   const owners = [...source.matchAll(new RegExp(
-    String.raw`async readInputs\([^()]*\)\{let\{scope:(?<scope>${ID}),hostId:(?<host>${ID}),requestClient:${ID},dynamicTools:(?<client>${ID})\}=this\.params,[^;]*,(?<local>${ID})=${MEMBER_CALLEE}\(\k<host>\);return\{readCloudSubagentLimit:null!=\k<scope>\?\(\)=>${MEMBER_CALLEE}\(\k<scope>\):void 0,hasDesktopRuntime:!0,hasDeveloperInstructions:!0,isBrowserRuntime:!1,`,
+    String.raw`async readInputs\([^()]*\)\{let\{scope:(?<scope>${ID}),hostId:(?<host>${ID}),requestClient:${ID},dynamicTools:(?<client>${ID})\}=this\.params,[^;]*,(?<local>${ID})=${MEMBER_CALLEE}\(\k<host>\);return\{` +
+    String.raw`readCloudSubagentLimit:null!=\k<scope>\?async\(\)=>\(await (?<cloudDefaults>${MEMBER_CALLEE})\(\k<scope>\)\)\?\.maxConcurrentThreadsPerSession\?\?null:void 0,` +
+    String.raw`cloudThreadDefaults:null!=\k<scope>\?\{read:\(\)=>\k<cloudDefaults>\(\k<scope>\)\}:void 0,hasDesktopRuntime:!0,hasDeveloperInstructions:!0,isBrowserRuntime:!1,`,
     "g",
   ))].filter(owner => owner.groups.client === request.groups.client && owner.groups.local === request.groups.local &&
     ownsRequest(source, owner, request));

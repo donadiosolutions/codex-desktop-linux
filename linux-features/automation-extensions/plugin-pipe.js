@@ -2,21 +2,48 @@
 
 const { escapeRegExp, findMatchingBrace } = require("../../scripts/patches/lib/minified-js.js");
 const { applyAutomationPluginSyncPatch } = require("./plugin-sync.js");
+const { rspackChunkFactories } = require("./rspack-factories.js");
 
 const IDENT = "[A-Za-z_$][\\w$]*";
 const MARKER = "codexLinuxForwardAutomationPipe";
 const PIPE_NAME = "CODEX_APP_TOOLS_PIPE_PATH";
 const CONFIG_FUNCTION = new RegExp(
-  `async function ${IDENT}\\(\\{useWsl:${IDENT},resourcesPath:${IDENT}=process\\.resourcesPath\\}\\)\\{` +
-    `if\\(!process\\.env\\[(${IDENT})\\]\\)return ${IDENT}\\("missing-pipe"\\);`, "gu",
+  `async function ${IDENT}\\(\\{useWsl:${IDENT},(?:nativeNodeSource:${IDENT},)?` +
+    `resourcesPath:${IDENT}=process\\.resourcesPath\\}\\)\\{` +
+    `if\\(!process\\.env\\[(?<pipe>${IDENT})(?:\\.(?<exportName>${IDENT}))?\\]\\)return ${IDENT}\\("missing-pipe"\\);`, "gu",
 );
 
+function hasPipeDefinition(source, match, factories) {
+  const { pipe, exportName } = match.groups;
+  if (exportName == null) {
+    const declaration = new RegExp(`(?:let |var |const |,)${escapeRegExp(pipe)}="${PIPE_NAME}"(?=[,;])`, "gu");
+    return [...source.matchAll(declaration)].length === 1;
+  }
+  const owner = factories.find(({ open, close }) => open < match.index && match.index < close);
+  if (owner?.require == null) return false;
+  const ownerPrefix = source.slice(owner.open, match.index);
+  const imports = [...ownerPrefix.matchAll(new RegExp(
+    `(?:let |var |const |,)${escapeRegExp(pipe)}=${escapeRegExp(owner.require)}\\((\\d+)\\)(?=[,;])`, "gu",
+  ))];
+  if (imports.length !== 1) return false;
+  const module = factories.find(({ moduleId }) => moduleId === imports[0][1]);
+  if (module?.require == null) return false;
+  const exportMap = new RegExp(
+    `${escapeRegExp(module.require)}\\.d\\(${escapeRegExp(module.exports)},\\{\\},\\{([^{}]*)\\}\\)`, "gu",
+  );
+  const definitions = [...source.slice(module.open, module.close).matchAll(exportMap)];
+  const entry = new RegExp(`(?:^|,)${escapeRegExp(exportName)}:"${PIPE_NAME}"(?=,|$)`, "gu");
+  return definitions.length === 1 && [...definitions[0][1].matchAll(entry)].length === 1;
+}
+
 function findPipeContracts(source, patched) {
+  const matches = [...source.matchAll(CONFIG_FUNCTION)];
+  const factories = matches.some(({ groups }) => groups.exportName != null) ? rspackChunkFactories(source) : [];
   const targets = [];
-  for (const match of source.matchAll(CONFIG_FUNCTION)) {
-    const pipe = match[1];
-    const definitions = [...source.matchAll(new RegExp(`(?:let |var |const |,)${escapeRegExp(pipe)}="${PIPE_NAME}"(?=[,;])`, "gu"))];
-    if (definitions.length !== 1) continue;
+  for (const match of matches) {
+    if (!hasPipeDefinition(source, match, factories)) continue;
+    const { pipe, exportName } = match.groups;
+    const pipeExpression = exportName == null ? pipe : `${pipe}.${exportName}`;
     const open = match.index + match[0].lastIndexOf("{");
     const close = findMatchingBrace(source, open);
     if (close === -1) continue;
@@ -24,7 +51,7 @@ function findPipeContracts(source, patched) {
     const servers = [...body.matchAll(new RegExp(`mcpServers:\\{codex_app:(${IDENT})\\}\\}=`, "gu"))];
     if (servers.length !== 1) continue;
     const server = servers[0][1];
-    const insertion = `{...${server}.env,${PIPE_NAME}:process.env[${pipe}]/*${MARKER}*/}`;
+    const insertion = `{...${server}.env,${PIPE_NAME}:process.env[${pipeExpression}]/*${MARKER}*/}`;
     const original = `${server}.env??{}`;
     const value = patched ? insertion : original;
     const environments = [...body.matchAll(new RegExp(

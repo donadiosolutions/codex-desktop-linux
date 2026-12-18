@@ -221,20 +221,25 @@ test("authenticated-proxy preserves the signed fetch preflight on both routes", 
       '&&(t.credentials="omit"),h.throwIfAborted(),f?.(),e=await',
     );
   assert.ok(source !== CURRENT);
-  const patched = applyPatchTwiceWithoutWarnings(applyAuthenticatedProxyPatch, source);
-  for (const useProxy of [false, true]) {
-    const order = [];
-    const { Fetcher } = loadChunk(patched, {
-      process: { platform: "linux", env: useProxy ? proxyEnv() : {} },
-      electron: { net: { fetch() { order.push("fetch"); } } },
-    });
-    const fetcher = new Fetcher();
-    fetcher.performProgressRequest = () => order.push("request");
-    await fetcher.performDesktopFetch(
-      () => order.push("dispatch"),
-      { throwIfAborted: () => order.push("abort-check") },
-    );
-    assert.deepEqual(order, ["abort-check", "dispatch", useProxy ? "request" : "fetch"]);
+  const currentSource = source.replace('credentials:m?"include":"same-origin"', 'credentials:"same-origin"')
+    .replace("!m&&Pv.$", "Pv.$o")
+    .replace("useSessionCookies:o}),u=", "useSessionCookies:!1}),u=");
+  for (const shape of [source, currentSource]) {
+    const patched = applyPatchTwiceWithoutWarnings(applyAuthenticatedProxyPatch, shape);
+    for (const useProxy of [false, true]) {
+      const order = [];
+      const { Fetcher } = loadChunk(patched, {
+        process: { platform: "linux", env: useProxy ? proxyEnv() : {} },
+        electron: { net: { fetch() { order.push("fetch"); } } },
+      });
+      const fetcher = new Fetcher();
+      fetcher.performProgressRequest = () => order.push("request");
+      await fetcher.performDesktopFetch(
+        () => order.push("dispatch"),
+        { throwIfAborted: () => order.push("abort-check") },
+      );
+      assert.deepEqual(order, ["abort-check", "dispatch", useProxy ? "request" : "fetch"]);
+    }
   }
 });
 
